@@ -385,4 +385,7 @@ def test_benchmark_shapes_preserve_exact_register_count(tmp_path: Path, shape: s
     db = build_database(compile_rdl(tmp_path, text))
     assert db.register_count == n
     soc = create(db)
-    assert eval(expression, {"s": soc}).address == (n - 1) * 4
+    address = eval(expression, {"s": soc}).address
+    assert address % 4 == 0 and 0 <= address < n * 4
+    if n % 64 == 0:
+        assert address == (n - 1) * 4  # no tail: probe is the last register

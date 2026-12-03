@@ -114,8 +114,8 @@ peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --ge
 
 #### CLI options
 
-- `--backend auto|native|data` — default: `auto`. Uses the build-free data backend when register instance paths exceed 5,000 (including all array elements), or CMake/a C++ compiler is not found on `PATH` (`CXX` is honoured). Otherwise generates native C++ bindings. Explicit `native`/`data` bypass selection; the Python `Pybind11Exporter` API remains native.
-- `--auto-threshold COUNT` — configure the instance-count cutoff for `auto`; `0` selects data for any nonempty register map. Counting does not expand arrays.
+- `--backend auto|native|data` — default: `auto`. Uses the build-free data backend when distinct register paths exceed 5,000 (array elements are not counted: native code emits them once) and the design contains no `mem`; the data backend lacks memory-window I/O, array slicing and the richer generated runtime. Otherwise generates native C++ bindings. The choice depends only on the design, never on the host's `PATH`, and is printed to stderr. Explicit `native`/`data` bypass selection; the Python `Pybind11Exporter` API remains native.
+- `--auto-threshold COUNT` — configure the register-path cutoff for `auto`; `0` selects data for any mem-free map with registers. Counting does not expand arrays.
 - `--soc-name` — name of the generated SoC module (default: derived from input file)
 - `--top` — top-level address map node to export (default: top-level node)
 - `--gen-pyi` — generate `.pyi` stub files for type hints (enabled by default)

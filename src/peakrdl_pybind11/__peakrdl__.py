@@ -65,14 +65,14 @@ class Exporter(ExporterSubcommandPlugin):
             "--backend",
             choices=("auto", "native", "data"),
             default="auto",
-            help="auto selects data for large maps or missing build tools; native generates C++; data writes registers.npz",
+            help="auto selects data for large mem-free maps; native generates C++; data writes registers.npz",
         )
         arg_group.add_argument(
             "--auto-threshold",
             type=parse_auto_threshold,
             default=5000,
             metavar="COUNT",
-            help="Use data in auto mode when register instance paths exceed COUNT (default: 5000)",
+            help="Use data in auto mode when distinct register paths exceed COUNT and the design has no mem (default: 5000)",
         )
         arg_group.add_argument(
             "--soc-name",
@@ -168,6 +168,9 @@ class Exporter(ExporterSubcommandPlugin):
         backend = getattr(options, "backend", "auto")
         if backend == "auto":
             backend = select_backend(top_node, getattr(options, "auto_threshold", 5000))
+            import sys
+
+            print(f"peakrdl pybind11: --backend auto selected '{backend}'", file=sys.stderr)
         if backend == "data":
             from .datadriven import export_datadriven
 
