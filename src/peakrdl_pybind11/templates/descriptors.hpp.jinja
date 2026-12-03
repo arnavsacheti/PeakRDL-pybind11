@@ -18,6 +18,7 @@
 #include <iomanip>
 #include <unordered_map>
 #include <utility>
+#include <type_traits>
 // POSIX mmap support — used by MmapMaster. Windows ships an alternate
 // mapping API (CreateFileMapping / MapViewOfFile) that we don't wrap
 // today, so MmapMaster is POSIX-only and these headers (plus the class
@@ -40,9 +41,15 @@ class FieldBase;
 
 {% include "descriptors/base_classes.hpp.jinja" %}
 
+// BEGIN FORWARD DECLARATIONS
 {% include "descriptors/forward_declarations.hpp.jinja" %}
+// END FORWARD DECLARATIONS
 
+// BEGIN REGISTER TYPES
 {% include "descriptors/registers.hpp.jinja" %}
+// END REGISTER TYPES
+
+// BEGIN INSTANCE CONTAINERS
 
 {% include "descriptors/arrays.hpp.jinja" %}
 
@@ -70,6 +77,7 @@ class FieldBase;
 {% include "descriptors/addrmap_arrays.hpp.jinja" %}
 
 {% include "descriptors/top_node.hpp.jinja" %}
+// END INSTANCE CONTAINERS
 
 } // namespace {{ soc_name }}
 

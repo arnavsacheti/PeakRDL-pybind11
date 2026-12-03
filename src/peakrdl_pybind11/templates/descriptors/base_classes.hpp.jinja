@@ -474,16 +474,18 @@ private:
  */
 class RegisterBase {
 public:
-    RegisterBase(const std::string& name, uint64_t base_offset, uint64_t relative_offset, size_t width)
+    RegisterBase(const std::string& name, uint64_t base_offset, uint64_t relative_offset,
+                 size_t width, size_t metadata_index = 0)
         : name_(name), offset_(base_offset + relative_offset),
-          relative_offset_(relative_offset), width_(width), master_(nullptr),
-          in_context_(false), cached_value_(0) {}
+          relative_offset_(relative_offset), width_(width), metadata_index_(metadata_index),
+          master_(nullptr), in_context_(false), cached_value_(0) {}
 
     virtual ~RegisterBase() = default;
 
     const std::string& name() const { return name_; }
     uint64_t offset() const { return offset_; }
     size_t width() const { return width_; }
+    size_t metadata_index() const { return metadata_index_; }
 
     void set_master(Master* master) { master_ = master; }
 
@@ -619,6 +621,7 @@ protected:
     uint64_t offset_;
     uint64_t relative_offset_;
     size_t width_;
+    size_t metadata_index_;
     Master* master_;
     bool in_context_;
     uint64_t cached_value_;
@@ -664,6 +667,7 @@ public:
 
     const std::string& name() const { return name_; }
     uint64_t offset() const { return parent_register_->offset(); }
+    size_t metadata_index() const { return parent_register_->metadata_index(); }
     uint8_t lsb() const { return lsb_; }
     uint8_t msb() const { return lsb_ + width_ - 1; }
     uint8_t width() const { return width_; }
@@ -754,13 +758,14 @@ template<typename EntryType>
 class MemoryBase : public NodeBase {
 public:
     MemoryBase(const std::string& name, uint64_t base_offset, uint64_t relative_offset,
-               size_t num_entries, size_t entry_size)
+               size_t num_entries, size_t entry_size, const std::string& entry_name,
+               uint64_t entry_offset, size_t metadata_index)
         : NodeBase(name, base_offset, relative_offset),
           num_entries_(num_entries), entry_size_(entry_size) {
         // Pre-allocate all entries with the correct per-slot base offset.
         entries_.reserve(num_entries);
         for (size_t i = 0; i < num_entries; ++i) {
-            entries_.emplace_back(offset_ + i * entry_size);
+            entries_.emplace_back(entry_name, offset_ + i * entry_size, entry_offset, metadata_index);
         }
     }
 
@@ -900,12 +905,13 @@ class ArrayBase : public NodeBase {
 public:
     ArrayBase(const std::string& name, uint64_t base_offset,
               uint64_t relative_offset, size_t num_entries,
-              uint64_t stride)
+              uint64_t stride, const std::string& entry_name = "", size_t metadata_index = 0)
         : NodeBase(name, base_offset, relative_offset),
           num_entries_(num_entries), stride_(stride) {
         entries_.reserve(num_entries);
         for (size_t i = 0; i < num_entries; ++i) {
-            entries_.emplace_back(offset_ + i * stride);
+            emplace_entry(typename std::is_base_of<RegisterBase, EntryType>::type{},
+                          entry_name, offset_ + i * stride, metadata_index);
         }
     }
 
@@ -970,6 +976,15 @@ public:
         oss << "<Array '" << name_ << "' @ 0x" << std::hex << std::setfill('0')
             << std::setw(4) << offset_ << " [" << std::dec << num_entries_ << " entries]>";
         return oss.str();
+    }
+
+private:
+    void emplace_entry(std::true_type, const std::string& name, uint64_t base, size_t index) {
+        entries_.emplace_back(name, base, 0, index);
+    }
+
+    void emplace_entry(std::false_type, const std::string&, uint64_t base, size_t) {
+        entries_.emplace_back(base);
     }
 
 protected:

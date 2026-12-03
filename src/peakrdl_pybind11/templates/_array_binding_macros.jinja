@@ -79,12 +79,13 @@
 
 {% macro array_levels_binding(array) %}
 {% set _entry_name = array.node | pybind_name %}
+{% set _entry_t = (array.node | register_type) ~ "_t" %}
 {% set _dims = array.dimensions %}
 {% if _dims | length == 1 %}
 {# 1-D: one binding, outer-only. Value type = the entry type
    (a register class for ``kind == "reg"``, a regfile class for
    ``kind == "regfile"``). #}
-{{ array_level_binding(_entry_name ~ "_array_t", _entry_name ~ "_t", _dims[0]) }}
+{{ array_level_binding(_entry_name ~ "_array_t", _entry_t, _dims[0]) }}
 {% else %}
 {# Multi-dim: emit one binding per axis, innermost-first.
    * Level 0 (innermost): name = ``<entry>_inner_0_array_t``,
@@ -95,7 +96,7 @@
      type = ``<entry>_inner_<N-2>_array_t``. #}
 {# Innermost level: wraps the entry type. axis_idx is the last
    element of ``_dims`` because row-major: outermost-first. #}
-{{ array_level_binding(_entry_name ~ "_inner_0_array_t", _entry_name ~ "_t", _dims[-1]) }}
+{{ array_level_binding(_entry_name ~ "_inner_0_array_t", _entry_t, _dims[-1]) }}
 {% for level in range(1, _dims | length - 1) %}
 {% set axis_idx = _dims | length - 1 - level %}
 {{ array_level_binding(_entry_name ~ "_inner_" ~ level ~ "_array_t", _entry_name ~ "_inner_" ~ (level - 1) ~ "_array_t", _dims[axis_idx]) }}

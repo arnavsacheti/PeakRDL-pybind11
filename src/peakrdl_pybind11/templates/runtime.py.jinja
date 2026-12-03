@@ -432,7 +432,7 @@ def wrap_master(master_impl):
 
 
 # Generated flag/enum types from SystemRDL fields
-{% for reg in nodes.flag_regs %}
+{% for reg in nodes.reg_types if reg in nodes.flag_regs %}
 class {{ reg | pybind_name }}_f(RegisterIntFlag):
     """Bit flags for {{ reg.get_path() }}."""
     {% set members = reg | members %}
@@ -447,7 +447,7 @@ class {{ reg | pybind_name }}_f(RegisterIntFlag):
 __all__.append('{{ reg | pybind_name }}_f')
 {% endfor %}
 
-{% for reg in nodes.enum_regs %}
+{% for reg in nodes.reg_types if reg in nodes.enum_regs %}
 class {{ reg | pybind_name }}_e(RegisterIntEnum):
     """Enum for {{ reg.get_path() }}."""
     {% set members = reg | members %}
@@ -469,7 +469,7 @@ __all__.append('{{ reg | pybind_name }}_e')
 # ``field.read()`` and surfaces ``field.choices`` for IDE completion.
 from enum import IntEnum as _IntEnum
 
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 {% for field in reg.fields() %}
 {% set encode_members = field | field_encode_members %}
 {% if encode_members %}
@@ -492,7 +492,7 @@ __all__.append('{{ reg | pybind_name }}__{{ field.inst_name | safe_id }}_e')
 # ---------------------------------------------------------------------------
 
 _REGISTER_FIELDS: dict[type, dict[str, tuple[int, int]]] = {
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
     {{ reg | pybind_name }}_t: {
         {% for field in reg.fields() %}
         "{{ field.inst_name | safe_id }}": ({{ field.low }}, {{ field.width }}),
@@ -503,7 +503,7 @@ _REGISTER_FIELDS: dict[type, dict[str, tuple[int, int]]] = {
 
 # Per-register field writability metadata used by ``write_fields``.
 _REGISTER_FIELD_WRITABLE: dict[type, dict[str, bool]] = {
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
     {{ reg | pybind_name }}_t: {
         {% for field in reg.fields() %}
         "{{ field.inst_name | safe_id }}": {{ 'True' if field.is_hw_writable or field.is_sw_writable else 'False' }},
@@ -513,19 +513,19 @@ _REGISTER_FIELD_WRITABLE: dict[type, dict[str, bool]] = {
 }
 
 _FLAG_REG_TYPES: dict[type, type] = {
-{% for reg in nodes.flag_regs %}
+{% for reg in nodes.reg_types if reg in nodes.flag_regs %}
     {{ reg | pybind_name }}_t: {{ reg | pybind_name }}_f,
 {% endfor %}
 }
 
 _ENUM_REG_TYPES: dict[type, type] = {
-{% for reg in nodes.enum_regs %}
+{% for reg in nodes.reg_types if reg in nodes.enum_regs %}
     {{ reg | pybind_name }}_t: {{ reg | pybind_name }}_e,
 {% endfor %}
 }
 
 _FIELD_CLASSES: tuple = (
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 {% for field in reg.fields() %}
     {{ reg | pybind_name }}_{{ field.inst_name | safe_id }}_field,
 {% endfor %}
@@ -537,7 +537,7 @@ _FIELD_CLASSES: tuple = (
 # ``FieldValue`` instances returned from ``field.read()`` and to expose
 # ``field.choices``. Fields without an encode are absent from this dict.
 _FIELD_ENCODES: dict[type, type] = {
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 {% for field in reg.fields() %}
 {% if field | field_encode_members %}
     {{ reg | pybind_name }}_{{ field.inst_name | safe_id }}_field: {{ reg | pybind_name }}__{{ field.inst_name | safe_id }}_e,
@@ -551,7 +551,7 @@ _FIELD_ENCODES: dict[type, type] = {
 # sibling units that operate on the register class can find per-field decode
 # without re-parsing the field classes.
 _FIELD_ENCODE_TYPES: dict[type, dict[str, type]] = {
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 {% set ns = namespace(any=false) %}
 {% for field in reg.fields() %}{% if field | field_encode_members %}{% set ns.any = true %}{% endif %}{% endfor %}
 {% if ns.any %}
@@ -570,26 +570,23 @@ _FIELD_ENCODE_TYPES: dict[type, dict[str, type]] = {
 # extension surface so sibling units can read additional keys.
 # Wrapping is idempotent: each enhancement checks for ``__peakrdl_enhanced__``
 # (set by ``runtime/_default_shims.py``) and bails out on the second pass.
-# Per-register metadata extending the base spec with address / path /
-# name / regwidth so the default ``.info`` factory can build a proper
-# ``Info`` without an RDL node attached.
-_REGISTER_INFO: dict[type, dict] = {
+# Instance-path metadata stays separate from shared class metadata. The
+# native register (and its fields) carries only an index into this table.
+# Array/memory entries share their RDL path but expose their own offsets.
+_REGISTER_INFO: dict[int, dict] = {
 {% for reg in nodes.regs %}
-    {# For arrayed registers — or registers whose lineage contains an
-       arrayed regfile (Phase 2 of Tier 3 array support, issue #138) —
-       ``absolute_address`` raises because it requires a concrete
-       ``current_idx`` somewhere up the chain. The ``array_base_address``
-       filter returns ``raw_absolute_address`` as soon as any ancestor
-       is arrayed (and plain ``absolute_address`` otherwise). The
-       entry's index-specific offset is layered on by ``ArrayBase`` at
-       runtime.
-    #}
+    {{ reg | register_index }}: {
+        "name": {{ reg.inst_name | python_string }},
+        "path": {{ reg.get_path() | python_string }},
+    },
+{% endfor %}
+}
+
+_REGISTER_TYPE_INFO: dict[type, dict] = {
+{% for reg in nodes.reg_types %}
     {{ reg | pybind_name }}_t: {
-        "name": "{{ reg.inst_name }}",
-        "path": "{{ reg.get_path() }}",
-        "address": {{ reg | array_base_address }},
         "regwidth": {{ reg.get_property('regwidth') }},
-        "desc": {% if reg.get_property('desc') %}"{{ reg.get_property('desc') | replace('"', '\\"') | replace('\n', ' ') }}"{% else %}None{% endif %},
+        "desc": {{ reg.get_property('desc') | python_string }},
     },
 {% endfor %}
 }
@@ -602,11 +599,11 @@ _REGISTER_INFO: dict[type, dict] = {
    wiring them on real bindings). Keys mirror the names ``Info``'s
    constructor accepts so the shim can pass them straight through. #}
 _FIELD_META: dict[type, dict] = {
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 {% for field in reg.fields() %}
     {{ reg | pybind_name }}_{{ field.inst_name | safe_id }}_field: {
         "name": "{{ field.inst_name | safe_id }}",
-        "path": "{{ field.get_path() }}",
+        "rdl_name": {{ field.inst_name | python_string }},
         "lsb": {{ field.low }},
         "field_width": {{ field.width }},
         {% set _onread = field.get_property('onread') %}
@@ -623,11 +620,11 @@ _FIELD_META: dict[type, dict] = {
 # ``_info_factory`` can populate ``reg.info.fields[<name>].on_read`` etc.
 # without needing the field instance to be touched first.
 _REGISTER_FIELD_INFO: dict[type, dict[str, dict]] = {
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
     {{ reg | pybind_name }}_t: {
         {% for field in reg.fields() %}
         "{{ field.inst_name | safe_id }}": {
-            "path": "{{ field.get_path() }}",
+            "rdl_name": {{ field.inst_name | python_string }},
             {% set _onread = field.get_property('onread') %}
             {% set _onwrite = field.get_property('onwrite') %}
             "on_read": {% if _onread is not none %}"{{ _onread.name }}"{% else %}None{% endif %},
@@ -649,7 +646,8 @@ for _reg_cls, _spec in _REGISTER_FIELDS.items():
             "enum_type": _ENUM_REG_TYPES.get(_reg_cls),
             "encode_types": _FIELD_ENCODE_TYPES.get(_reg_cls, {}),
             "field_info": _REGISTER_FIELD_INFO.get(_reg_cls, {}),
-            **_REGISTER_INFO.get(_reg_cls, {}),
+            "instances": _REGISTER_INFO,
+            **_REGISTER_TYPE_INFO.get(_reg_cls, {}),
         },
     )
 
@@ -658,6 +656,7 @@ for _field_cls in _FIELD_CLASSES:
         _field_cls,
         {
             "encode": _FIELD_ENCODES.get(_field_cls),
+            "instances": _REGISTER_INFO,
             **_FIELD_META.get(_field_cls, {}),
         },
     )

@@ -102,9 +102,10 @@ class TestMemoryExport:
             assert 'class mem_test__data_mem_t' in content
             assert 'class mem_test__small_mem_t' in content
             
-            # Verify MemoryBase inheritance (entry classes now use path-derived names)
-            assert 'MemoryBase<mem_test__data_mem__entry_t>' in content
-            assert 'MemoryBase<mem_test__small_mem__entry_t>' in content
+            # Both memories have structurally identical register entries.
+            # Their containers remain distinct, but share the first entry type.
+            assert content.count('MemoryBase<mem_test__data_mem__entry_t>') == 4
+            assert 'class mem_test__small_mem__entry_t' not in content
             
             # Verify vector header included
             assert '#include <vector>' in content

@@ -41,7 +41,11 @@ public:
     {% for child in regfile.children() %}
     {% if child.inst_name %}
     {% set _child_suffix = '_array_t' if child.is_array else '_t' %}
+    {% if child is register and not child.is_array %}
+    {{ child | register_type }}_t {{ child.inst_name | safe_id }}{"{{ child.inst_name | safe_id }}", offset_, 0x{{ "%x" | format(child.address_offset) }}, {{ child | register_index }}};
+    {% else %}
     {{ child | pybind_name }}{{ _child_suffix }} {{ child.inst_name | safe_id }}{offset_};
+    {% endif %}
     {% endif %}
     {% endfor %}
 };
