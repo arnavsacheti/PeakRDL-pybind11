@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -197,6 +198,7 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
     metadata: list[dict] = []
     structural: dict[tuple, int] = {}
     shared: dict[tuple | str, int] = {}
+    source_paths: set[str] = set()
 
     def intern(text: str) -> int:
         if text not in string_ids:
@@ -205,6 +207,10 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
         return string_ids[text]
 
     def visit(node: Node) -> int:
+        refs = (node.inst.inst_src_ref, node.inst.def_src_ref, *node.inst.property_src_ref.values())
+        for ref in refs:
+            if ref is not None and ref.path:
+                source_paths.add(ref.path)
         identity = node.get_global_type_name()
         if identity is not None:
             cached = shared.get(identity)
@@ -212,6 +218,13 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
                 return cached
         kind, size, width, lsb, accesswidth, access, on_read, on_write = CONTAINER, 0, 0, 0, 0, 0, 0, 0
         extra: dict = {"description": node.get_property("desc")}
+        annotations = {
+            name: node.get_property(name)
+            for name in ("power_domain", "security_domain", "signoff_skip")
+            if name in node.list_properties()
+        }
+        if annotations:
+            extra["signoff"] = annotations
         if isinstance(node, FieldNode):
             kind, width, lsb = FIELD, node.width, node.low
             access = (READ if node.is_sw_readable else 0) | (WRITE if node.is_sw_writable else 0)
@@ -221,6 +234,8 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
             on_write = ON_WRITE.index(effect.name if effect is not None else None)
             reset = node.get_property("reset")
             extra["reset"] = reset if isinstance(reset, int) else None
+            if node.get_property("singlepulse"):
+                extra["singlepulse"] = True
             encode = node.get_property("encode")
             if encode is not None:
                 extra["encode"] = {name: int(member) for name, member in encode.__members__.items()}
@@ -272,6 +287,15 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
         return structural[key]
 
     root_type = visit(top)
+    sources = {}
+    for filename in sorted(source_paths):
+        path = Path(filename).resolve()
+        if path.is_file():
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(65536), b""):
+                    digest.update(chunk)
+            sources[str(path)] = digest.hexdigest()
     return RegisterDatabase(
         np.array(types, dtype=TYPE_DTYPE),
         np.array(edges, dtype=EDGE_DTYPE),
@@ -283,6 +307,7 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
             "address": top.absolute_address,
             "strings": strings,
             "types": metadata,
+            "sources": sources,
         },
     )
 
