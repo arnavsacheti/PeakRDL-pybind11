@@ -50,12 +50,19 @@ class CallbackMaster(MasterBase):
 
     def read_many(self, ops: Sequence[AccessOp]) -> list[int]:
         """Batched read. Uses ``read_many_callback`` if set, else loops."""
+        if len(ops) == 0:
+            return []
         if self.read_many_callback is not None:
-            return list(self.read_many_callback(ops))
+            values = self.read_many_callback(ops)
+            if len(values) != len(ops):
+                raise ValueError(f"read_many callback returned {len(values)} values for {len(ops)} ops")
+            return values
         return super().read_many(ops)
 
     def write_many(self, ops: Sequence[AccessOp]) -> None:
         """Batched write. Uses ``write_many_callback`` if set, else loops."""
+        if len(ops) == 0:
+            return
         if self.write_many_callback is not None:
             self.write_many_callback(ops)
             return
