@@ -156,12 +156,15 @@ t = time.perf_counter(); s = soc.create(); cr = time.perf_counter() - t
 s.attach_master(soc.MockMaster() if mode == "native" else soc.wrap_master(__import__("peakrdl_pybind11.masters", fromlist=["x"]).MockMaster()))
 reg = eval(expr)
 N = 100000
-t = time.perf_counter()
-for _ in range(N): reg.read()
-rd = (time.perf_counter() - t) / N
-t = time.perf_counter()
-for _ in range(N): reg.write(0x12345678)
-wr = (time.perf_counter() - t) / N
+def best(fn):
+    out = []
+    for _ in range(3):
+        t = time.perf_counter()
+        for _ in range(N): fn()
+        out.append((time.perf_counter() - t) / N)
+    return min(out)
+rd = best(reg.read)
+wr = best(lambda: reg.write(0x12345678))
 print(json.dumps({"import_s": imp, "create_s": cr, "rss_bytes": rss(), "read_us": rd * 1e6, "write_us": wr * 1e6}))
 """
 
@@ -174,7 +177,11 @@ def _runtime(gen: Path, expr: str, mode: str) -> dict:
 
 
 def _data_driven_baseline(shape: str, n: int) -> dict:
-    """Dict-backed register map + Python master callback (PyRAL-shaped)."""
+    """Lower-bound floor: bare dict lookup + Python callback, no tree traversal or field decode.
+
+    Not a stand-in for PeakRDL-PyRAL (repo measured ~0.55 us there); it bounds what any
+    data-driven design can reach before typed-wrapper overhead is added.
+    """
     t = time.perf_counter()
     regs = {i * 4: (f"r{i % REGS_PER_BLOCK}", ((0, 8), (8, 8), (16, 8), (24, 8))) for i in range(n)}
     build_s = time.perf_counter() - t
@@ -248,6 +255,21 @@ def check(results: list[dict], baseline: list[dict] | None, args: argparse.Names
             lo, hi = have[0], have[-1]
             if hi[k] > args.flat_ratio * lo[k]:
                 fails.append(f"{shape}: {k} grew {lo[k]} -> {hi[k]} (> {args.flat_ratio}x) with instance count")
+    for r in results:
+        if r.get("n", 0) >= 1_000_000:
+            if r.get("create_s", 0) > args.max_create_s:
+                fails.append(f"{r['shape']} n={r['n']}: create_s {r['create_s']:.2f} > {args.max_create_s}")
+            if r.get("rss_bytes", 0) > args.max_rss_gb * 2**30:
+                fails.append(f"{r['shape']} n={r['n']}: rss {r['rss_bytes'] / 2**30:.2f} GB > {args.max_rss_gb}")
+    # Expected-fail until per-type codegen lands: flat generated size must not grow with
+    # instance count of one type. When it starts passing, flip this to a hard gate.
+    flat = sorted((r for r in results if r["shape"] == "flat"), key=lambda r: r["n"])
+    if len(flat) >= 2:
+        grew = flat[-1]["gen_bytes"] > args.flat_ratio * flat[0]["gen_bytes"]
+        if grew:
+            print(f"XFAIL: flat gen_bytes {flat[0]['gen_bytes']} -> {flat[-1]['gen_bytes']} (known; fixed by per-type codegen)")
+        else:
+            fails.append("XPASS: flat gen_bytes no longer grows with instances; make this a hard gate")
     if baseline:
         base = {(r["shape"], r["n"]): r for r in baseline}
         for r in results:
@@ -271,6 +293,8 @@ def main() -> int:
     ap.add_argument("--latency-ratio", type=float, default=1.2)
     ap.add_argument("--flat-ratio", type=float, default=1.5)
     ap.add_argument("--regress-ratio", type=float, default=1.5)
+    ap.add_argument("--max-create-s", type=float, default=1.0, help="sanity bound at N >= 1M")
+    ap.add_argument("--max-rss-gb", type=float, default=1.0, help="sanity bound at N >= 1M")
     args = ap.parse_args()
 
     results = []
