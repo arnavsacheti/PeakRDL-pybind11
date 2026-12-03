@@ -33,6 +33,15 @@ jobs:
           uv run pytest benchmarks/ --benchmark-only -m "not slow" -v \
             --benchmark-json=benchmark-results.json \
             --benchmark-columns=min,max,mean,stddev
+
+      - name: Scaling gates (same-run ratios, see benchmarks/scaling.py)
+        run: |
+          # Arrayed: full build + runtime; latency/.so/import must not grow with N.
+          uv run --with pybind11 python benchmarks/scaling.py --shapes arrayed \
+            --sizes 1024 16384 --build --out scaling-arrayed.json --check
+          # Flat/replicated: export-only (their build cost is O(instances) today).
+          uv run python benchmarks/scaling.py --shapes flat replicated \
+            --sizes 1024 16384 --out scaling-export.json --check
       
       - name: Display benchmark results
         run: |
