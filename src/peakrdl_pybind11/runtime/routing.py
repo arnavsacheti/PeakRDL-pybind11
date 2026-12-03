@@ -38,13 +38,14 @@ the definition here will be replaced by a re-export.
 from __future__ import annotations
 
 import fnmatch
+import heapq
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
-if TYPE_CHECKING:
-    from ..masters.base import AccessOp
+from ..masters.base import AccessOp
 
 
 @runtime_checkable
@@ -201,6 +202,60 @@ class RoutingRule:
         return (_Tier.PREDICATE, 0)
 
 
+def _read_many(master: MasterLike, ops: Sequence[AccessOp]) -> Sequence[int]:
+    batch = getattr(master, "read_many", None)
+    if batch is not None:
+        return batch(ops)
+    return [master.read(op.address, op.width) for op in ops]
+
+
+def _write_many(master: MasterLike, ops: Sequence[AccessOp]) -> None:
+    batch = getattr(master, "write_many", None)
+    if batch is not None:
+        batch(ops)
+    else:
+        for op in ops:
+            master.write(op.address, op.value, op.width)
+
+
+class AddressWindow:
+    """Translate a system address window into a master's local address space.
+
+    ``base`` is the die/window's system base; ``target_base`` is its local base.
+    Windows may wrap another Router to compose per-die and per-block routing.
+    """
+
+    def __init__(
+        self, master: MasterLike, *, base: int, size: int, target_base: int = 0
+    ) -> None:
+        self.master = master
+        self.range = _Range(int(base), int(base) + int(size))
+        self.offset = int(target_base) - int(base)
+
+    def _address(self, address: int, width: int) -> int:
+        if not self.range.contains(address) or address + width > self.range.end:
+            raise RoutingError(address, "access extends outside address window")
+        return address + self.offset
+
+    def read(self, address: int, width: int = 4) -> int:
+        return self.master.read(self._address(address, width), width)
+
+    def write(self, address: int, value: int, width: int = 4) -> None:
+        self.master.write(self._address(address, width), value, width)
+
+    def _translate(self, ops: Sequence[AccessOp]) -> list[AccessOp]:
+        return [AccessOp(self._address(op.address, op.width), op.value, op.width) for op in ops]
+
+    def read_many(self, ops: Sequence[AccessOp]) -> Sequence[int]:
+        if len(ops) == 0:
+            return []
+        return _read_many(self.master, self._translate(ops))
+
+    def write_many(self, ops: Sequence[AccessOp]) -> None:
+        if len(ops):
+            _write_many(self.master, self._translate(ops))
+
+
 class Router:
     """Region-based dispatch over multiple bus masters.
 
@@ -223,15 +278,19 @@ class Router:
                              soc=soc)
         router.read(0x4000_1000, width=4)
 
-    Glob and predicate rules walk ``soc`` once at attach time and cache
-    the matching ``(start, end)`` ranges, so the per-access path never
-    needs an address-to-node reverse lookup. Range tuples and
-    ``where=None`` don't need a tree.
+    Glob and predicate rules walk ``soc`` once at attach time. All resolved
+    ranges are compiled lazily into disjoint winning intervals in O(R log R)
+    time, then dispatched in O(log R) per access without traversing the tree.
+    Attaching another rule invalidates this index.
     """
 
     def __init__(self, default_master: MasterLike | None = None) -> None:
         self._rules: list[RoutingRule] = []
         self._next_order = 0
+        self._index_valid = False
+        self._index_starts: list[int] = []
+        self._index_rules: list[RoutingRule | None] = []
+        self._default_rule: RoutingRule | None = None
         if default_master is not None:
             self._attach_rule(default_master, where=None)
 
@@ -259,6 +318,17 @@ class Router:
 
         return self._attach_rule(master, where=where, soc=soc)
 
+    def attach_window(
+        self, master: MasterLike, *, base: int, size: int, target_base: int = 0
+    ) -> RoutingRule:
+        """Attach a die/window, translating system addresses to local addresses.
+
+        For example, ``attach_window(die, base=0x1_0000_0000, size=0x10000)``
+        maps system ``0x1_0000_0010`` to die-local ``0x10``.
+        """
+        window = AddressWindow(master, base=base, size=size, target_base=target_base)
+        return self._attach_rule(window, where=(window.range.start, window.range.end))
+
     def _attach_rule(
         self,
         master: MasterLike,
@@ -274,6 +344,7 @@ class Router:
         )
         self._next_order += 1
         self._rules.append(rule)
+        self._index_valid = False
         return rule
 
     @staticmethod
@@ -312,11 +383,38 @@ class Router:
         self._lookup(address).master.write(address, value, width)
 
     def read_many(self, ops: Sequence[AccessOp]) -> list[int]:
-        return [self._lookup(op.address).master.read(op.address, op.width) for op in ops]
+        """Batch once per master and return results in the original input order.
+
+        Ordering within each master is preserved; operations across independent
+        masters may be reordered. Use separate calls for cross-master barriers.
+        All addresses are resolved before issuing any I/O.
+        """
+        result = [0] * len(ops)
+        for master, selected, indices in self._batches(ops, with_indices=True):
+            values = _read_many(master, selected)
+            for index, value in zip(indices, values, strict=True):
+                result[index] = value
+        return result
 
     def write_many(self, ops: Sequence[AccessOp]) -> None:
-        for op in ops:
-            self._lookup(op.address).master.write(op.address, op.value, op.width)
+        """Batch writes per master, retaining each master's input ordering."""
+        for master, selected, _ in self._batches(ops):
+            _write_many(master, selected)
+
+    def _batches(
+        self, ops: Sequence[AccessOp], *, with_indices: bool = False
+    ) -> Iterable[tuple[MasterLike, list[AccessOp], list[int]]]:
+        groups: dict[int, tuple[MasterLike, list[AccessOp], list[int]]] = {}
+        for index, op in enumerate(ops):
+            master = self._lookup(op.address).master
+            key = id(master)
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = (master, [], [])
+            group[1].append(op)
+            if with_indices:
+                group[2].append(index)
+        return groups.values()
 
     # ------------------------------------------------------------------
     # Introspection
@@ -333,20 +431,52 @@ class Router:
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
-    def _lookup(self, address: int) -> RoutingRule:
-        addr = int(address)
-        best: RoutingRule | None = None
-        best_score: tuple[int, int, int] | None = None
+    def _build_index(self) -> None:
+        # Sweep every endpoint once; the heap's best active rule defines the
+        # winner until the next endpoint. Ended, non-winning entries are
+        # discarded lazily when they reach the heap's top.
+        events: list[tuple[int, int, int]] = []
+        scores: list[tuple[int, int, int]] = []
+        self._default_rule = None
         for rule in self._rules:
-            if not rule.matches_address(addr):
-                continue
             tier, sub = rule.specificity()
-            # Negate ``order`` so first-registered (lowest order) wins
-            # under tuple comparison.
-            score = (tier, sub, -rule.order)
-            if best_score is None or score > best_score:
-                best = rule
-                best_score = score
+            scores.append((-tier, -sub, rule.order))
+            if rule.is_catch_all:
+                if self._default_rule is None:
+                    self._default_rule = rule
+            else:
+                for region in rule.ranges:
+                    events.append((region.start, rule.order, region.end))
+                    events.append((region.end, -1, region.end))
+        events.sort()
+        starts: list[int] = []
+        rules: list[RoutingRule | None] = []
+        active: list[tuple[int, int, int, int]] = []
+        previous = self._default_rule
+        i = 0
+        while i < len(events):
+            point = events[i][0]
+            while i < len(events) and events[i][0] == point:
+                _, order, end = events[i]
+                if order >= 0:
+                    heapq.heappush(active, (*scores[order], end))
+                i += 1
+            while active and active[0][3] <= point:
+                heapq.heappop(active)
+            winner = self._rules[active[0][2]] if active else self._default_rule
+            if winner is not previous:
+                starts.append(point)
+                rules.append(winner)
+                previous = winner
+        self._index_starts, self._index_rules = starts, rules
+        self._index_valid = True
+
+    def _lookup(self, address: int) -> RoutingRule:
+        if not self._index_valid:
+            self._build_index()
+        addr = int(address)
+        index = bisect_right(self._index_starts, addr) - 1
+        best = self._index_rules[index] if index >= 0 else self._default_rule
         if best is None:
             raise RoutingError(addr)
         return best
