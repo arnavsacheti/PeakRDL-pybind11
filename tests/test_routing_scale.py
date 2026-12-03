@@ -190,7 +190,7 @@ def test_data_backend_create_with_router_and_translated_die(tmp_path: Path) -> N
 )
 def test_auto_counts_native_register_paths_not_array_elements(tmp_path: Path, body: str, paths: int) -> None:
     root = compile_rdl(tmp_path, body)
-    assert _backend._scan(root.top, 100) == (paths, False)
+    assert _backend._scan(root.top, 100) == paths
     assert _backend.select_backend(root.top, paths) == "native"
     assert _backend.select_backend(root.top, paths - 1) == "data"
 
@@ -200,10 +200,12 @@ def test_auto_keeps_million_element_array_native(tmp_path: Path) -> None:
     assert _backend.select_backend(root.top) == "native"
 
 
-def test_auto_never_selects_data_for_designs_with_mem(tmp_path: Path) -> None:
-    root = compile_rdl(tmp_path, "mem m_t { mementries = 4; memwidth = 32; }; addrmap top { r_t a; r_t b; external m_t m; };")
-    assert _backend._scan(root.top, 1)[1] is True
-    assert _backend.select_backend(root.top, 0) == "native"
+def test_auto_selects_mem_designs_by_register_path_count(tmp_path: Path) -> None:
+    root = compile_rdl(tmp_path, "mem m_t { mementries = 1048576; memwidth = 32; }; addrmap top { r_t a; r_t b; external m_t m; };")
+    assert _backend._scan(root.top, 100) == 2
+    assert _backend.select_backend(root.top, 2) == "native"
+    assert _backend.select_backend(root.top, 1) == "data"
+    assert _backend.select_backend(root.top, 0) == "data"
 
 
 @pytest.mark.parametrize(

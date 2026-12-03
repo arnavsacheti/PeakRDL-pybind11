@@ -27,12 +27,11 @@ These flags shape the generated module before you ever ``pip install`` it.
 ``--backend auto|native|data``
    Defaults to ``auto``: select ``data`` when the number of distinct register
    paths exceeds 5,000 (array elements are not counted; native code emits them
-   once) and the design contains no ``mem``. The data backend lacks
-   memory-window I/O, array slicing and the richer generated runtime, so such
-   designs stay ``native``. The choice depends only on the design, never on
-   the host's ``PATH``, and is printed to stderr. Explicit ``native`` or
-   ``data`` always wins. The Python ``Pybind11Exporter`` API continues to
-   generate native modules.
+   once), including designs containing memory windows. The data backend supports
+   memory index/slice I/O; hierarchy-array slicing and the richer generated
+   runtime remain native-only. The choice depends only on the design, never on
+   the host's ``PATH``, and is printed to stderr. Explicit ``native`` or ``data``
+   always wins. The Python ``Pybind11Exporter`` API continues to generate native modules.
 
 ``--auto-threshold COUNT``
    Nonnegative register-path cutoff for ``auto`` (default ``5000``). The
@@ -48,6 +47,23 @@ toolchain or chip-specific build:
 
    soc = load("output_dir", master=OpenOCDMaster())
    values = soc.read_many([0x1000, 0x1004])
+
+   soc.ram[3] = 17
+   words = soc.ram[0:4096]  # NumPy snapshot using bounded transport batches
+   soc.ram[0:4096] = words
+   words = soc.ram.read(start=4, count=16)
+
+Memory windows expose byte ``address``/``size``, word ``entries``/``width``, and
+``len()``. Indexing supports negative indices; slices follow Python bounds and
+require unit stride. Range methods reject out-of-bounds ranges before bus I/O.
+Software read/write permissions are enforced. Ordinary ``snapshot()`` includes
+registers, including explicitly declared registers inside memories, but never
+untyped memory words; opt in with ``snapshot(include_mem=True)``. ``walk()``
+enumerates windows, not their entries. Old databases still load; memory I/O
+requires re-export if the database predates memory geometry/policy metadata.
+Signoff reports include each memory window as explicitly ``unchecked`` with a
+reason: no full-memory reset or data-pattern oracle is derived. Declared
+registers within a memory still receive their normal register/field checks.
 
 Native-generation options below do not apply to the data backend.
 

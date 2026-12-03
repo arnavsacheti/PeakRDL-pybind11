@@ -45,9 +45,9 @@ jobs:
 
       - name: Build-free data backend gates (up to 1M instances)
         run: |
-          uv run python benchmarks/scaling.py --backend data --shapes flat arrayed replicated \
+          uv run python benchmarks/scaling.py --backend data --shapes flat arrayed replicated memrich \
             --sizes 1024 16384 100000 --out scaling-data.json --check
-          uv run python benchmarks/scaling.py --backend data --shapes arrayed replicated \
+          uv run python benchmarks/scaling.py --backend data --shapes arrayed replicated memrich \
             --sizes 100000 1048576 --out scaling-data-1m.json --check
       
       - name: Display benchmark results
