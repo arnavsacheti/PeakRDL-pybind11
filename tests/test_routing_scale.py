@@ -180,74 +180,45 @@ def test_data_backend_create_with_router_and_translated_die(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
-    "body",
+    "body,paths",
     [
-        "addrmap top { r_t one; r_t two; r_t three; };",
-        "addrmap top { r_t regs[3]; };",
-        "regfile block_t { r_t regs[3][2]; }; addrmap top { block_t a[2]; block_t b[3]; };",
-        "regfile block_t #(longint N=2) { r_t regs[N]; }; addrmap top { block_t #(.N(3)) a; block_t #(.N(5)) b; };",
+        ("addrmap top { r_t one; r_t two; r_t three; };", 3),
+        ("addrmap top { r_t regs[3]; };", 1),
+        ("regfile block_t { r_t regs[3][2]; }; addrmap top { block_t a[2]; block_t b[3]; };", 2),
+        ("regfile block_t #(longint N=2) { r_t regs[N]; }; addrmap top { block_t #(.N(3)) a; block_t #(.N(5)) b; };", 2),
     ],
 )
-def test_auto_counts_instance_paths_not_types(
-    tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_auto_counts_native_register_paths_not_array_elements(tmp_path: Path, body: str, paths: int) -> None:
     root = compile_rdl(tmp_path, body)
-    count = build_database(root).register_count
-    monkeypatch.setattr(_backend, "_native_toolchain_available", lambda: True)
-    assert _backend._register_count(root.top, count) == count
-    assert _backend.select_backend(root.top, count) == "native"
-    assert _backend.select_backend(root.top, count - 1) == "data"
+    assert _backend._scan(root.top, 100) == (paths, False)
+    assert _backend.select_backend(root.top, paths) == "native"
+    assert _backend.select_backend(root.top, paths - 1) == "data"
 
 
-def test_auto_counts_million_array_without_unrolling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_auto_keeps_million_element_array_native(tmp_path: Path) -> None:
     root = compile_rdl(tmp_path, "addrmap top { r_t regs[1000][1000]; };")
-    monkeypatch.setattr(_backend, "_native_toolchain_available", lambda: True)
-    assert _backend._register_count(root.top, 5000) == 5001
-    assert _backend.select_backend(root.top) == "data"
+    assert _backend.select_backend(root.top) == "native"
+
+
+def test_auto_never_selects_data_for_designs_with_mem(tmp_path: Path) -> None:
+    root = compile_rdl(tmp_path, "mem m_t { mementries = 4; memwidth = 32; }; addrmap top { r_t a; r_t b; external m_t m; };")
+    assert _backend._scan(root.top, 1)[1] is True
+    assert _backend.select_backend(root.top, 0) == "native"
 
 
 @pytest.mark.parametrize(
-    "cmake,compiler,cxx,expected",
+    "args,expected",
     [
-        (False, True, None, False),
-        (True, False, None, False),
-        (True, True, None, True),
-        (True, True, "missing-compiler", False),
-        (True, False, "'/custom path/cxx' --flag", True),
-    ],
-)
-def test_auto_toolchain_detection(
-    monkeypatch: pytest.MonkeyPatch, cmake: bool, compiler: bool, cxx: str | None, expected: bool
-) -> None:
-    executables = set()
-    if cmake:
-        executables.add("cmake")
-    if compiler:
-        executables.add("c++")
-    executables.add("/custom path/cxx")
-    monkeypatch.setattr(_backend.shutil, "which", lambda name: name if name in executables else None)
-    if cxx is None:
-        monkeypatch.delenv("CXX", raising=False)
-    else:
-        monkeypatch.setenv("CXX", cxx)
-    assert _backend._native_toolchain_available() is expected
-
-
-@pytest.mark.parametrize(
-    "args,tools,expected",
-    [
-        ([], True, "native"),
-        (["--auto-threshold", "1"], True, "data"),
-        ([], False, "data"),
-        (["--backend", "native", "--auto-threshold", "0"], False, "native"),
-        (["--backend", "data"], True, "data"),
+        ([], "native"),
+        (["--auto-threshold", "0"], "data"),
+        (["--backend", "native", "--auto-threshold", "0"], "native"),
+        (["--backend", "data"], "data"),
     ],
 )
 def test_cli_auto_and_explicit_backends_export_loadable_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], tools: bool, expected: str
+    tmp_path: Path, args: list[str], expected: str
 ) -> None:
     root = compile_rdl(tmp_path, "addrmap top { r_t regs[2]; };")
-    monkeypatch.setattr(_backend, "_native_toolchain_available", lambda: tools)
     plugin = Exporter.__new__(Exporter)
     parser = argparse.ArgumentParser()
     parser.add_argument("-o", "--output")

@@ -25,16 +25,18 @@ Build-time options
 These flags shape the generated module before you ever ``pip install`` it.
 
 ``--backend auto|native|data``
-   Defaults to ``auto``: select ``data`` when the number of register instance
-   paths (including array elements) exceeds 5,000, or when CMake or a C++
-   compiler is not found on ``PATH``. ``CXX`` overrides compiler detection.
-   Otherwise select ``native``. Explicit ``native`` or ``data`` always wins.
-   The Python ``Pybind11Exporter`` API continues to generate native modules.
+   Defaults to ``auto``: select ``data`` when the number of distinct register
+   paths exceeds 5,000 (array elements are not counted; native code emits them
+   once) and the design contains no ``mem``. The data backend lacks
+   memory-window I/O, array slicing and the richer generated runtime, so such
+   designs stay ``native``. The choice depends only on the design, never on
+   the host's ``PATH``, and is printed to stderr. Explicit ``native`` or
+   ``data`` always wins. The Python ``Pybind11Exporter`` API continues to
+   generate native modules.
 
 ``--auto-threshold COUNT``
-   Nonnegative register-instance cutoff for ``auto`` (default ``5000``).
-   The cutoff is strict: exactly ``COUNT`` instances can remain native.
-   Arrays are counted by multiplying dimensions, never expanded for selection.
+   Nonnegative register-path cutoff for ``auto`` (default ``5000``). The
+   cutoff is strict: exactly ``COUNT`` paths can remain native.
 
 The ``data`` backend produces only ``registers.npz``. Load it without a C++
 toolchain or chip-specific build:

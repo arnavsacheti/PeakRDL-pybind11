@@ -69,22 +69,28 @@ def _regfile(name: str, count: int = REGS_PER_BLOCK) -> str:
 
 
 def make_rdl(shape: str, n: int) -> tuple[str, str]:
-    """Return exactly N registers, plus an expression for the last one under ``s``."""
+    """Return exactly N registers, plus a probe-register expression under ``s``.
+
+    The probe is the last register of the shape's own (flat/arrayed) path when any full
+    block exists, else the tail register (only for n < 64).
+    """
     if n < 1:
         raise ValueError("n must be positive")
     blocks, tail = divmod(n, REGS_PER_BLOCK)
     stride = REGS_PER_BLOCK * 4
     defs = REG_T
     instances: list[str] = []
+    expr: str | None = None
     if shape == "flat":
         defs += _regfile("rf_t")
         instances = [f"  rf_t blk{j} @ {j * stride:#x};" for j in range(blocks)]
-        expr = f"s.blk{blocks - 1}.r{REGS_PER_BLOCK - 1}"
+        if blocks:
+            expr = f"s.blk{blocks - 1}.r{REGS_PER_BLOCK - 1}"
     elif shape == "arrayed":
         defs += _regfile("rf_t")
         if blocks:
             instances = [f"  rf_t blk[{blocks}] @ 0x0 += {stride:#x};"]
-        expr = f"s.blk[{blocks - 1}].r{REGS_PER_BLOCK - 1}"
+            expr = f"s.blk[{blocks - 1}].r{REGS_PER_BLOCK - 1}"
     elif shape == "replicated":
         defs += "".join(_regfile(f"rf{t}_t") for t in range(N_TYPES))
         per, remainder = divmod(blocks, N_TYPES)
@@ -100,8 +106,10 @@ def make_rdl(shape: str, n: int) -> tuple[str, str]:
     if tail:
         defs += _regfile("tail_t", tail)
         instances.append(f"  tail_t tail @ {blocks * stride:#x};")
-        # Keep ``expr`` on the shape's own (arrayed / flat) path: probing the tail would
-        # compare different navigation depths across sizes and void the latency gate.
+        # Keep ``expr`` on the shape's own (arrayed / flat) path when one exists: probing the
+        # tail would compare different navigation depths across sizes and void the latency gate.
+        if expr is None:
+            expr = f"s.tail.r{tail - 1}"
     return defs + "addrmap top {\n" + "\n".join(instances) + "\n};\n", expr
 
 

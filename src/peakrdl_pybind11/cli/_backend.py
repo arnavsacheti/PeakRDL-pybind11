@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import math
-import os
-import shlex
-import shutil
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -20,52 +16,47 @@ def parse_auto_threshold(value: str) -> int:
     return threshold
 
 
-def _native_toolchain_available() -> bool:
-    if shutil.which("cmake") is None:
-        return False
-    compiler = os.environ.get("CXX")
-    if compiler:
-        command = shlex.split(compiler)
-        return bool(command) and shutil.which(command[0]) is not None
-    return any(shutil.which(command) is not None for command in ("c++", "g++", "clang++", "cl"))
+def _scan(top: AddressableNode, limit: int) -> tuple[int, bool]:
+    """Return (distinct register paths saturating at limit + 1, design contains a ``mem``).
 
-
-def _register_count(top: AddressableNode, limit: int) -> int:
-    """Count distinct register paths, saturating at limit + 1.
-
-    Array dimensions multiply counts, not traversal. Repeated named component
-    types share their subtree count; instance multiplicity is applied outside
-    that cache. The compiler's normal child iterator excludes absent instances.
+    Native codegen emits array entries once, so array dimensions do not multiply
+    the count; this mirrors what the native build actually pays for. Repeated named
+    component types share their subtree result; the traversal never unrolls arrays.
     """
     from systemrdl.node import AddressableNode, MemNode, RegNode
 
-    counts: dict[str, int] = {}
+    cache: dict[str, tuple[int, bool]] = {}
 
-    def count(node: AddressableNode) -> int:
+    def scan(node: AddressableNode) -> tuple[int, bool]:
         if isinstance(node, RegNode):
-            subtotal = 1
-        elif isinstance(node, MemNode):
-            subtotal = 0
-        else:
-            identity = node.get_global_type_name()
-            subtotal = counts.get(identity) if identity is not None else None
-            if subtotal is None:
-                subtotal = 0
-                for child in node.children(unroll=False):
-                    if isinstance(child, AddressableNode):
-                        subtotal += count(child)
-                        if subtotal > limit:
-                            subtotal = limit + 1
-                            break
-                if identity is not None:
-                    counts[identity] = subtotal
-        return min(limit + 1, subtotal * math.prod(node.array_dimensions or ()))
+            return 1, False
+        if isinstance(node, MemNode):
+            return 0, True
+        identity = node.get_global_type_name()
+        hit = cache.get(identity) if identity is not None else None
+        if hit is None:
+            total, has_mem = 0, False
+            for child in node.children(unroll=False):
+                if isinstance(child, AddressableNode):
+                    n, m = scan(child)
+                    total += n
+                    has_mem = has_mem or m
+                    if total > limit and has_mem:
+                        break
+            hit = (min(total, limit + 1), has_mem)
+            if identity is not None:
+                cache[identity] = hit
+        return hit
 
-    return count(top)
+    return scan(top)
 
 
 def select_backend(top: AddressableNode, threshold: int = 5000) -> str:
-    """Prefer data for large instance maps or missing native build executables."""
-    if not _native_toolchain_available() or _register_count(top, threshold) > threshold:
-        return "data"
-    return "native"
+    """Pick ``data`` only for large designs that use nothing the data backend lacks.
+
+    The data backend has no memory-window I/O, so any design containing a ``mem``
+    stays native regardless of size. Selection depends only on the design (never
+    on the export host's PATH), so output is reproducible across machines.
+    """
+    count, has_mem = _scan(top, threshold)
+    return "data" if count > threshold and not has_mem else "native"
