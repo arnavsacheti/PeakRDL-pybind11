@@ -3,8 +3,10 @@ OpenOCD Master for JTAG/SWD debugging
 """
 
 import socket
+from collections.abc import Sequence
 
-from . import MasterBase
+from ._batching import contiguous_runs
+from .base import AccessOp, MasterBase
 
 
 class OpenOCDMaster(MasterBase):
@@ -35,8 +37,6 @@ class OpenOCDMaster(MasterBase):
             self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.socket.settimeout(self.timeout)
             self.socket.connect((self.host, self.port))
-            # Read the welcome message
-            self._recv()
         except Exception as e:
             raise RuntimeError(f"Failed to connect to OpenOCD at {self.host}:{self.port}: {e}") from e
 
@@ -46,8 +46,8 @@ class OpenOCDMaster(MasterBase):
             raise RuntimeError("Not connected to OpenOCD")
 
         try:
-            # Send command with newline
-            self.socket.sendall((command + "\n").encode("utf-8"))
+            # The Tcl RPC protocol uses SUB framing, not the telnet newline.
+            self.socket.sendall((command + "\x1a").encode("utf-8"))
             return self._recv()
         except Exception as e:
             raise RuntimeError(f"OpenOCD command failed: {e}") from e
@@ -57,12 +57,12 @@ class OpenOCDMaster(MasterBase):
         if self.socket is None:
             raise RuntimeError("Not connected to OpenOCD")
 
-        data = b""
+        data = bytearray()
         while True:
             chunk = self.socket.recv(4096)
             if not chunk:
-                break
-            data += chunk
+                raise RuntimeError("OpenOCD disconnected before completing its response")
+            data.extend(chunk)
             # OpenOCD ends responses with a specific marker
             if data.endswith(b"\x1a"):
                 break
@@ -126,6 +126,48 @@ class OpenOCDMaster(MasterBase):
             raise ValueError(f"Unsupported width: {width}")
 
         self._send(cmd)
+
+    @staticmethod
+    def _validate_batch(ops: Sequence[AccessOp]) -> None:
+        for op in ops:
+            if op.width not in (1, 2, 4, 8):
+                raise ValueError(f"Unsupported width: {op.width}")
+
+    def read_many(self, ops: Sequence[AccessOp]) -> list[int]:
+        """Read one Tcl RPC batch, coalescing adjacent, equal-width accesses.
+
+        Input order (including repeated addresses) is preserved. OpenOCD's
+        ``read_memory`` command returns a Tcl list without console formatting.
+        """
+        if len(ops) == 0:
+            return []
+        self._validate_batch(ops)
+        commands = (
+            f"[read_memory 0x{ops[first].address:x} {ops[first].width * 8} {last - first}]"
+            for first, last in contiguous_runs(ops)
+        )
+        response = self._send("concat " + " ".join(commands))
+        try:
+            values = [int(value, 0) for value in response.split()]
+            if len(values) != len(ops):
+                raise ValueError(f"expected {len(ops)} values, received {len(values)}")
+            return values
+        except ValueError as e:
+            raise RuntimeError(f"Failed to parse OpenOCD batch response: {response!r}: {e}") from e
+
+    def write_many(self, ops: Sequence[AccessOp]) -> None:
+        """Write one Tcl RPC batch using contiguous ``write_memory`` bursts."""
+        if len(ops) == 0:
+            return
+        self._validate_batch(ops)
+        commands = []
+        for first, last in contiguous_runs(ops):
+            op = ops[first]
+            values = " ".join(f"0x{ops[i].value:x}" for i in range(first, last))
+            commands.append(f"write_memory 0x{op.address:x} {op.width * 8} {{{values}}}")
+        response = self._send("; ".join(commands))
+        if response.strip():
+            raise RuntimeError(f"OpenOCD batch write failed: {response}")
 
     def halt(self) -> None:
         """Halt the target"""

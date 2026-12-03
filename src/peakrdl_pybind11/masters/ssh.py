@@ -3,8 +3,9 @@ SSH Master for remote register access
 """
 
 import subprocess
+from collections.abc import Sequence
 
-from . import MasterBase
+from .base import AccessOp, MasterBase
 
 
 class SSHMaster(MasterBase):
@@ -62,10 +63,12 @@ class SSHMaster(MasterBase):
         if result.returncode != 0:
             raise RuntimeError(f"SSH connection test to {self.host} failed: {result.stderr.strip()}")
 
-    def _run_remote_command(self, command: str) -> str:
+    def _run_remote_command(self, command: str, *, script: str | None = None) -> str:
         """Execute a command on the remote system"""
         try:
-            result = subprocess.run([*self.ssh_cmd, command], capture_output=True, text=True, timeout=30)
+            result = subprocess.run(
+                [*self.ssh_cmd, command], input=script, capture_output=True, text=True, timeout=30
+            )
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"Remote command timed out: {command}") from None
         except OSError as e:
@@ -125,13 +128,49 @@ class SSHMaster(MasterBase):
         bit_width = width * 8
 
         if self.tool == "devmem":
-            # devmem <address> [width] <value>
-            cmd = f"{self.tool} 0x{address:x}"
-            if width != 4:  # devmem defaults to 32-bit
-                cmd += f" {bit_width}"
-            cmd += f" 0x{value:x}"
+            # VALUE is positional after WIDTH, even when the width is 32 bits.
+            cmd = f"{self.tool} 0x{address:x} {bit_width} 0x{value:x}"
         else:
             # Custom tool - assume similar syntax
             cmd = f"{self.tool} write 0x{address:x} 0x{value:x} {width}"
 
         self._run_remote_command(cmd)
+
+    def read_many(self, ops: Sequence[AccessOp]) -> list[int]:
+        """Read in one SSH invocation, streaming the script over stdin.
+
+        ``devmem`` has no burst interface: each access still invokes the remote
+        tool, but no per-register SSH handshakes or command-line size limit apply.
+        Commands execute in input order and stop on the first tool failure.
+        """
+        if len(ops) == 0:
+            return []
+        commands = ["set -e"]
+        for op in ops:
+            if self.tool == "devmem":
+                commands.append(f"devmem 0x{op.address:x} {op.width * 8}")
+            else:
+                commands.append(f"{self.tool} read 0x{op.address:x} {op.width}")
+        output = self._run_remote_command("sh -s", script="\n".join(commands) + "\n")
+        try:
+            values = [
+                int(line, 16) if line.lower().startswith("0x") else int(line)
+                for line in output.splitlines()
+            ]
+            if len(values) != len(ops):
+                raise ValueError(f"expected {len(ops)} values, received {len(values)}")
+            return values
+        except ValueError as e:
+            raise RuntimeError(f"Failed to parse remote batch read output: {output!r}: {e}") from e
+
+    def write_many(self, ops: Sequence[AccessOp]) -> None:
+        """Write in one SSH invocation; a failing tool aborts the remote script."""
+        if len(ops) == 0:
+            return
+        commands = ["set -e"]
+        for op in ops:
+            if self.tool == "devmem":
+                commands.append(f"devmem 0x{op.address:x} {op.width * 8} 0x{op.value:x}")
+            else:
+                commands.append(f"{self.tool} write 0x{op.address:x} 0x{op.value:x} {op.width}")
+        self._run_remote_command("sh -s", script="\n".join(commands) + "\n")
