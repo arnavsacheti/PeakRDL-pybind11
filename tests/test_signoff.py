@@ -461,6 +461,7 @@ def test_register_children_of_memories_are_in_db_coverage(tmp_path):
     assert result.coverage["registers"].total == db.register_count == 3
     assert result.coverage["fields"].passed == 6
     assert fields(result)["top.bank.regs[1].lo"]["address"] == 4
+    assert result.coverage["memories"].total == result.coverage["memories"].unchecked == 1
 
 
 def test_property_include_files_are_hashed_in_export_manifest(tmp_path):
@@ -500,3 +501,33 @@ def test_cli_user_master_reset_failure_exits_nonzero(tmp_path, monkeypatch):
     evidence = json.loads((output / "signoff.json").read_text())
     assert not evidence["successful"]
     assert any(r["path"] == "top.ctrl.lo" and r["status"] == "failed" for r in evidence["results"])
+
+
+def test_memories_are_explicit_unchecked_windows_in_reports(tmp_path: Path) -> None:
+    db = compile_db(tmp_path, REG + """
+        mem m_t {memwidth=32;mementries=1048576;sw=rw;};
+        addrmap top {r_t ctrl;external m_t banks[2][3] @ 0x1000;};
+    """)
+    result = run(db, PolicySimulator(db))
+    coverage = result.coverage["memories"]
+    assert coverage.total == coverage.unchecked == db.memory_count == 6
+    assert coverage.closed and result.successful
+    records = [record for record in result.records() if record["kind"] == "memory"]
+    assert len(records) == 6
+    assert records[-1]["path"] == "top.banks[1][2]"
+    assert all(record["status"] == "unchecked" and "not exercised" in record["reason"] for record in records)
+    assert all(record["entries"] == 1048576 and record["width"] == 32 for record in records)
+    js, xml = result.write_reports(tmp_path / "evidence")
+    evidence = json.loads(js.read_text())
+    assert evidence["coverage"]["memories"]["unchecked"] == 6
+    assert len(evidence["results"]) == 9  # one register, two fields, six windows (not 6M words).
+    report = ET.parse(xml).getroot()
+    assert int(report.attrib["tests"]) == 9
+    assert len(report.findall("testcase/skipped")) == 6
+    result.memories.reason = ""
+    with pytest.raises(AccountingError, match="memory.*reason"):
+        result.assert_accounting()
+    result = run(db, PolicySimulator(db))
+    result.memories.statuses = np.empty(0, dtype=np.uint8)
+    with pytest.raises(AccountingError, match="memory"):
+        result.assert_accounting()

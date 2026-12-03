@@ -21,7 +21,7 @@ STATUS_NAMES = ("pending", "passed", "skipped", "unchecked", "failed")
 
 
 class AccountingError(RuntimeError):
-    """Evidence did not account for exactly the DB's register/field population."""
+    """Evidence omitted or misclassified the DB's register/field/memory population."""
 
 
 @dataclass
@@ -89,6 +89,10 @@ class SignoffResult:
         self.adapter, self.groups, self.config = adapter, groups, config
         self.created = datetime.now(timezone.utc).isoformat()
         database = adapter.database
+        self.memories = Check(
+            np.full(database.memory_count, UNCHECKED, dtype=np.uint8),
+            "Memory contents not exercised: no RDL reset value or derived memory-pattern oracle",
+        )
         digest = hashlib.sha256()
         for table in (database.types, database.edges, database.dims):
             digest.update(table)
@@ -133,9 +137,19 @@ class SignoffResult:
                         if any(int(j) not in check.reasons for j in np.flatnonzero(missing_reason)):
                             raise AccountingError("A non-passed field check has no reason")
                 field_counts += np.bincount(result.field_statuses(i), minlength=5)
+        expected_memories = self.adapter.database.memory_count
+        if len(self.memories.statuses) != expected_memories or np.any(self.memories.statuses == PENDING):
+            raise AccountingError("Missing or pending memory results remain")
+        if np.any(self.memories.statuses > FAILED):
+            raise AccountingError("Invalid memory result status")
+        needs_reason = np.isin(self.memories.statuses, (SKIPPED, UNCHECKED, FAILED))
+        if np.any(needs_reason) and not self.memories.reason:
+            if any(int(i) not in self.memories.reasons for i in np.flatnonzero(needs_reason)):
+                raise AccountingError("A non-passed memory result has no reason")
         coverage = {
             "registers": _coverage(register_counts, expected_registers),
             "fields": _coverage(field_counts, expected_fields),
+            "memories": _coverage(np.bincount(self.memories.statuses, minlength=5), expected_memories),
         }
         if not all(c.closed for c in coverage.values()):
             raise AccountingError("passed + failed + skipped + unchecked does not equal database totals")
@@ -150,7 +164,7 @@ class SignoffResult:
         return not any(c.failed for c in self.coverage.values())
 
     def records(self) -> Iterator[dict[str, object]]:
-        """One record per register and field, never one per check invocation."""
+        """One record per register, field and memory window, never per memory word."""
         count = 0
         for index, (path, address) in enumerate(self.adapter.iter_paths()):
             if index >= len(self.adapter.addresses) or address != int(self.adapter.addresses[index]):
@@ -189,6 +203,25 @@ class SignoffResult:
             count += 1
         if count != len(self.adapter.addresses):
             raise AccountingError("Evidence path enumeration omitted registers")
+        count = 0
+        for index, (path, address, type_id) in enumerate(self.adapter.iter_memory_paths()):
+            if index >= len(self.memories.statuses):
+                raise AccountingError("Evidence contains more memory windows than database totals")
+            row = self.adapter.database.types[type_id]
+            meta = self.adapter.database.type_metadata[type_id]
+            yield {
+                "kind": "memory",
+                "path": path,
+                "address": address,
+                "size_bytes": int(row["size"]),
+                "width": int(row["width"]),
+                "entries": meta.get("entries"),
+                "access": meta.get("sw", "unknown"),
+                **self.memories.record(index),
+            }
+            count += 1
+        if count != len(self.memories.statuses):
+            raise AccountingError("Evidence path enumeration omitted memory windows")
 
     def write_reports(self, directory: str | Path) -> tuple[Path, Path]:
         """Write both reports in one streaming pass, with bounded record memory."""

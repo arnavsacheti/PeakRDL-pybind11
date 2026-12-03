@@ -8,6 +8,9 @@ Shapes (all registers have 4 fields, 64 registers per regfile):
 * ``arrayed``    - one ``rf_t blk[N/64]`` array.
 * ``replicated`` - 16 distinct regfile types, each arrayed (fixed type
                    count, growing instance count).
+* ``memrich``    - arrayed register blocks plus six external memory windows,
+                   including a two-dimensional array of memories. Memory depth
+                   grows to 1M words; native measurement is export-only.
 
 Per (shape, N) it records export time/size/RSS, optionally the CMake build
 (wall, CPU, peak compiler RSS, .so size), and, from a fresh warm child
@@ -45,7 +48,7 @@ sys.path.insert(0, str(REPO / "src"))
 
 REGS_PER_BLOCK = 64
 N_TYPES = 16
-SHAPES = ("flat", "arrayed", "replicated")
+SHAPES = ("flat", "arrayed", "replicated", "memrich")
 
 # Metrics that must stay ~flat as N grows for these shapes.
 FLAT_METRICS = {
@@ -53,8 +56,21 @@ FLAT_METRICS = {
     "arrayed": ("so_bytes", "gen_bytes", "register_type_codegen_bytes"),
     "replicated": ("so_bytes", "gen_bytes", "register_type_codegen_bytes"),
 }
+FLAT_METRICS["memrich"] = ("register_type_codegen_bytes", "gen_bytes")
 # Time metrics compared against a baseline file.
-REGRESS_METRICS = ("export_s", "import_s", "create_s", "build_wall_s", "read_us", "write_us")
+REGRESS_METRICS = (
+    "export_s",
+    "import_s",
+    "create_s",
+    "build_wall_s",
+    "read_us",
+    "write_us",
+    "mem_read_us",
+    "mem_write_us",
+    "mem_array_read_us",
+    "mem_array_write_us",
+    "mem_slice_4096_s",
+)
 
 REG_T = (
     "reg r_t { regwidth = 32;"
@@ -68,12 +84,45 @@ def _regfile(name: str, count: int = REGS_PER_BLOCK) -> str:
     return f"regfile {name} {{\n{body}\n}};\n"
 
 
-def make_rdl(shape: str, n: int) -> tuple[str, str]:
+def make_rdl(shape: str, n: int, *, backend: str = "data") -> tuple[str, str]:
     """Return exactly N registers, plus a probe-register expression under ``s``.
 
     The probe is the last register of the shape's own (flat/arrayed) path when any full
     block exists, else the tail register (only for n < 64).
     """
+    if shape == "memrich":
+        if n < 7:
+            raise ValueError("memrich requires at least seven registers")
+        # Each native memory requires an explicit register entry declaration.
+        # Six such declarations are included in the exact N-register population.
+        registers, expr = make_rdl("arrayed", n - 6)
+        definitions, body = registers.split("addrmap top {", 1)
+        body = body.rsplit("};", 1)[0]
+        depth, bank_depth = max(4096, n), max(1024, n // 4)
+        base = 1 << 32
+        rom = base + depth * 4 + 0x1000
+        banks = rom + 0x2000
+        memory = """
+mem memory_t #(longint DEPTH=4096) {
+    mementries=DEPTH; memwidth=32; sw=rw; r_t entry;
+};
+"""
+        instances = (
+            f"external memory_t #(.DEPTH({depth})) ram @ {base:#x};\n"
+            f"external memory_t #(.DEPTH(1024)) rom @ {rom:#x}; rom->sw=r;\n"
+        )
+        if backend == "native":
+            # Native descriptors/memories.hpp.jinja:10 raises ValueError when an
+            # array index is unknown. Keep the same six windows and physical
+            # layout as separate declarations for native export-only metrics.
+            # A strict xfail regression test makes the unsupported array visible.
+            instances += "".join(
+                f"external memory_t #(.DEPTH({bank_depth})) bank{i} @ {banks + i * bank_depth * 4:#x};\n"
+                for i in range(4)
+            )
+        else:
+            instances += f"external memory_t #(.DEPTH({bank_depth})) banks[2][2] @ {banks:#x} += {bank_depth * 4:#x};\n"
+        return definitions + memory + "addrmap top {" + body + instances + "};\n", expr
     if n < 1:
         raise ValueError("n must be positive")
     blocks, tail = divmod(n, REGS_PER_BLOCK)
@@ -282,23 +331,40 @@ t = time.perf_counter(); reg = eval(sys.argv[2]); first_access = time.perf_count
 exec("def read_access(): return " + sys.argv[2] + ".read()")
 exec("def write_access(): " + sys.argv[2] + ".write(0x12345678)")
 N = 100000
-def best(fn):
+def best(fn, repetitions=N):
     values = []
     for _ in range(3):
         t = time.perf_counter()
-        for _ in range(N): fn()
-        values.append((time.perf_counter() - t) / N)
+        for _ in range(repetitions): fn()
+        values.append((time.perf_counter() - t) / repetitions)
     return min(values) * 1e6
 read_us, write_us = best(read_access), best(write_access)
+extra = {}
+if sys.argv[4] == "memrich":
+    import numpy as np
+    t = time.perf_counter(); ram = s.ram; bank = s.banks[1][1]
+    extra["first_mem_access_s"] = time.perf_counter() - t
+    probe_index, bank_index = len(ram) - 1, len(bank) - 1
+    def mem_read(): return s.ram[probe_index]
+    def mem_write(): s.ram[probe_index] = 0x12345678
+    def array_read(): return s.banks[1][1][bank_index]
+    def array_write(): s.banks[1][1][bank_index] = 0x12345678
+    extra.update(mem_read_us=best(mem_read), mem_write_us=best(mem_write),
+                 mem_array_read_us=best(array_read), mem_array_write_us=best(array_write),
+                 mem_entries=len(ram), mem_array_entries=len(bank))
+    expected = np.arange(4096, dtype=np.uint32)
+    ram[:4096] = expected
+    assert np.array_equal(ram[:4096], expected)
+    extra["mem_slice_4096_s"] = best(lambda: s.ram[:4096], repetitions=30) / 1e6
 rss = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) * 1024
 print(json.dumps({"import_s": package_import + load_s, "package_import_s": package_import,
                   "load_s": load_s, "create_s": create_s, "first_access_s": first_access,
-                  "rss_bytes": rss, "read_us": read_us, "write_us": write_us}))
+                  "rss_bytes": rss, "read_us": read_us, "write_us": write_us, **extra}))
 """
 
 
-def _runtime_data(gen: Path, expr: str) -> dict:
-    cmd = [sys.executable, "-c", _DATA_CHILD, str(gen), expr, str(REPO / "src")]
+def _runtime_data(gen: Path, expr: str, shape: str = "") -> dict:
+    cmd = [sys.executable, "-c", _DATA_CHILD, str(gen), expr, str(REPO / "src"), shape]
     subprocess.run(cmd, check=True, capture_output=True)
     out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     return json.loads(out.strip().splitlines()[-1])
@@ -338,7 +404,7 @@ def _data_driven_baseline(shape: str, n: int) -> dict:
 def measure(shape: str, n: int, build: bool, mode: str, backend: str = "native") -> dict:
     work = Path(tempfile.mkdtemp(prefix=f"scaling_{shape}_{n}_"))
     try:
-        rdl, expr = make_rdl(shape, n)
+        rdl, expr = make_rdl(shape, n, backend=backend)
         (work / "top.rdl").write_text(rdl)
         gen = work / "gen"
         e = json.loads(
@@ -371,10 +437,10 @@ def measure(shape: str, n: int, build: bool, mode: str, backend: str = "native")
         }
         if backend == "data":
             res.update({key: e[key] for key in ("register_count", "type_count", "table_bytes")})
-            res.update(_runtime_data(gen, expr))
+            res.update(_runtime_data(gen, expr, shape))
         else:
             res.update(_source_sizes(gen))
-            if build:
+            if build and shape != "memrich":
                 res.update(_build(gen))
                 res.update(_runtime(gen, expr, mode))
             res.update(_data_driven_baseline(shape, n))
@@ -389,13 +455,22 @@ def check(results: list[dict], baseline: list[dict] | None, args: argparse.Names
         rows = sorted((r for r in results if r["shape"] == shape), key=lambda r: r["n"])
         if len(rows) < 2:
             continue
-        for k in ("read_us", "write_us"):
+        for k in (
+            "read_us",
+            "write_us",
+            "mem_read_us",
+            "mem_write_us",
+            "mem_array_read_us",
+            "mem_array_write_us",
+            "mem_slice_4096_s",
+        ):
             have = [r for r in rows if k in r]
             if len(have) < 2:
                 continue
             lo, hi = have[0], have[-1]
             if hi[k] > args.latency_ratio * lo[k]:
-                fails.append(f"{shape}: {k} {lo[k]:.2f} -> {hi[k]:.2f} us (> {args.latency_ratio}x)")
+                unit = "s" if k.endswith("_s") else "us"
+                fails.append(f"{shape}: {k} {lo[k]:.3g} -> {hi[k]:.3g} {unit} (> {args.latency_ratio}x)")
         for k in () if args.backend == "data" else FLAT_METRICS.get(shape, ()):
             have = [r for r in rows if k in r]
             if len(have) < 2:
@@ -405,6 +480,11 @@ def check(results: list[dict], baseline: list[dict] | None, args: argparse.Names
                 fails.append(
                     f"{shape}: {k} grew {lo[k]} -> {hi[k]} (> {args.flat_ratio}x) with instance count"
                 )
+        if shape == "memrich" and args.backend == "data":
+            for key, floor in (("import_s", 0.0), ("create_s", 0.001), ("rss_bytes", 0.0)):
+                lo, hi = rows[0], rows[-1]
+                if hi[key] > args.flat_ratio * max(lo[key], floor):
+                    fails.append(f"memrich: {key} grew {lo[key]:.3g} -> {hi[key]:.3g} (> {args.flat_ratio}x)")
     for r in results:
         if r.get("n", 0) >= 1_000_000:
             if r.get("create_s", 0) > args.max_create_s:
@@ -423,6 +503,16 @@ def check(results: list[dict], baseline: list[dict] | None, args: argparse.Names
             ):
                 if r[key] > limit:
                     fails.append(f"{r['shape']} n={r['n']}: {key} {r[key]:.3g} > {limit}")
+            if r["shape"] == "memrich":
+                for key, limit in (
+                    ("mem_read_us", 3.0),
+                    ("mem_write_us", 3.0),
+                    ("mem_array_read_us", 3.0),
+                    ("mem_array_write_us", 3.0),
+                    ("mem_slice_4096_s", 0.05),
+                ):
+                    if r[key] > limit:
+                        fails.append(f"memrich n={r['n']}: {key} {r[key]:.3g} > {limit}")
     # Register-type codegen is a hard gate above. Total flat output still
     # grows with parent classes and per-path runtime/stub/schema data.
     flat = sorted(
@@ -483,7 +573,7 @@ def main() -> int:
         for n in args.sizes:
             if shape == "replicated" and n < REGS_PER_BLOCK * N_TYPES:
                 continue
-            do_build = args.build and not (shape == "flat" and n > args.build_max_flat)
+            do_build = args.build and shape != "memrich" and not (shape == "flat" and n > args.build_max_flat)
             r = measure(shape, n, do_build, args.master, args.backend)
             results.append(r)
             print(json.dumps(r), flush=True)
