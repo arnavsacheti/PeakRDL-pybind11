@@ -66,6 +66,7 @@ class RegisterDatabase:
         self.name: str = metadata["name"]
         self.address: int = metadata["address"]
         self._layout: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._layout_with_mem: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
         for table in (types, edges, dims):
             table.flags.writeable = False
 
@@ -80,18 +81,20 @@ class RegisterDatabase:
 
     @property
     def register_count(self) -> int:
+        return self._node_count(REGISTER)
+
+    @property
+    def memory_count(self) -> int:
+        """Number of memory windows, not their potentially enormous entry count."""
+        return self._node_count(MEMORY)
+
+    def _node_count(self, kind: int) -> int:
         counts: dict[int, int] = {}
 
         def count(type_id: int) -> int:
             if type_id not in counts:
-                row = self.types[type_id]
-                counts[type_id] = (
-                    1
-                    if row["kind"] == REGISTER
-                    else sum(
-                        count(int(e["type"])) * math.prod(self.dimensions(e))
-                        for e in self.child_rows(type_id)
-                    )
+                counts[type_id] = int(self.types[type_id]["kind"] == kind) + sum(
+                    count(int(e["type"])) * math.prod(self.dimensions(e)) for e in self.child_rows(type_id)
                 )
             return counts[type_id]
 
@@ -117,14 +120,17 @@ class RegisterDatabase:
         )
         return path
 
-    def register_layout(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Materialize sorted addresses/byte widths/type IDs only for explicit bulk I/O.
+    def register_layout(self, *, include_mem: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Sorted software addresses/byte widths/type IDs, expanded only on demand.
 
-        This costs about 16 bytes per register, not one Python object per register.
-        Small repeated type layouts are cached during expansion, not per instance.
+        Memory words are expanded only with explicit ``include_mem=True``. Words
+        overlapping declared registers are omitted in favor of the register's
+        more specific access/side-effect policy. Default register snapshots never
+        allocate space proportional to memory depth.
         """
-        if self._layout is not None:
-            return self._layout
+        existing = self._layout_with_mem if include_mem else self._layout
+        if existing is not None:
+            return existing
         cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
         def expand(type_id: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -138,6 +144,17 @@ class RegisterDatabase:
                     np.array([type_id], dtype=np.uint32),
                 )
             parts: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+            if include_mem and row["kind"] == MEMORY:
+                entries = self.type_metadata[type_id].get("entries")
+                if not row["width"] or entries is None:
+                    raise ValueError("Legacy database lacks memory geometry/access policy; re-export the RDL")
+                parts.append(
+                    (
+                        np.arange(entries, dtype=np.uint64) * (int(row["size"]) // entries),
+                        np.full(entries, (int(row["width"]) + 7) // 8, dtype=np.uint32),
+                        np.full(entries, type_id, dtype=np.uint32),
+                    )
+                )
             for edge in self.child_rows(type_id):
                 addr, widths, ids = expand(int(edge["type"]))
                 if not len(addr):
@@ -164,7 +181,18 @@ class RegisterDatabase:
         addresses, widths, ids = expand(self.root_type)
         addresses += self.address
         order = np.argsort(addresses, kind="stable")
-        self._layout = addresses[order], widths[order], ids[order]
+        addresses, widths, ids = addresses[order], widths[order], ids[order]
+        if include_mem:
+            reg_addresses, reg_widths, _ = self.register_layout()
+            if len(reg_addresses):
+                previous = np.searchsorted(reg_addresses, addresses + widths - 1, side="right") - 1
+                valid = previous >= 0
+                overlaps = valid & (reg_addresses[previous] + reg_widths[previous] > addresses)
+                keep = (self.types["kind"][ids] != MEMORY) | ~overlaps
+                addresses, widths, ids = addresses[keep], widths[keep], ids[keep]
+            self._layout_with_mem = addresses, widths, ids
+            return self._layout_with_mem
+        self._layout = addresses, widths, ids
         return self._layout
 
 
@@ -244,8 +272,13 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
         elif isinstance(node, RegNode):
             kind, width, size = REGISTER, node.get_property("regwidth"), node.size
             accesswidth = node.get_property("accesswidth")
+        elif isinstance(node, MemNode):
+            kind, width, size = MEMORY, node.get_property("memwidth"), node.size
+            access = (READ if node.is_sw_readable else 0) | (WRITE if node.is_sw_writable else 0)
+            extra["entries"] = node.get_property("mementries")
+            extra["sw"] = node.get_property("sw").name
         elif isinstance(node, AddressableNode):
-            kind, size = (MEMORY if isinstance(node, MemNode) else CONTAINER), node.size
+            kind, size = CONTAINER, node.size
         else:
             raise TypeError(f"Unsupported database node: {type(node).__name__}")
         meta_key = json.dumps(extra, sort_keys=True, separators=(",", ":"))

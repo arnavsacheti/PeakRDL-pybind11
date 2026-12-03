@@ -155,8 +155,14 @@ class Node:
         for edge in db.child_rows(self._type.id):
             yield self._child(db.strings[int(edge["name"])], edge, cache=False)
 
-    def walk(self, *, include_fields: bool = False, include_containers: bool = False) -> Iterator[Node]:
-        """Depth-first software registers; optionally include fields and containers.
+    def walk(
+        self,
+        *,
+        include_fields: bool = False,
+        include_containers: bool = False,
+        include_mem: bool = True,
+    ) -> Iterator[Node]:
+        """Depth-first registers and memory windows; never enumerate memory words.
 
         Walking a million elements does not retain a million proxies. Array
         elements are visited in SystemRDL row-major order, with the last index
@@ -170,47 +176,62 @@ class Node:
             if include_fields:
                 yield self
             return
+        elif isinstance(self, Memory):
+            if include_mem:
+                yield self
         elif include_containers:
             yield self
-        for child in self:
-            yield from child.walk(include_fields=include_fields, include_containers=include_containers)
+        for child in Node.__iter__(self):
+            yield from child.walk(
+                include_fields=include_fields,
+                include_containers=include_containers,
+                include_mem=include_mem,
+            )
 
-    def find(self, address: int) -> Register | None:
-        """Find the register containing a byte address without expanding arrays."""
+    def find(self, address: int) -> Register | Memory | None:
+        """Find a containing register or memory window without expanding arrays."""
         address = operator.index(address)
         if isinstance(self, Register):
             return self if self.address <= address < self.address + self.width // 8 else None
+        if not self.address <= address < self.address + int(self._type.row["size"]):
+            return None
+        fallback = self if isinstance(self, Memory) else None
         db = self.database
         rows = db.child_rows(self._type.id)
         relative = address - self.address
-        if relative < 0:
-            return None
         i = int(np.searchsorted(rows["offset"], relative, side="right")) - 1
         if i < 0:
-            return None
+            return fallback
         edge = rows[i]
         offset = relative - int(edge["offset"])
         kind = int(db.types[int(edge["type"])]["kind"])
-        if kind in (FIELD, MEMORY):
-            return None
+        if kind == FIELD:
+            return fallback
         dimensions = db.dimensions(edge)
         if dimensions:
             index, inside = divmod(offset, int(edge["stride"]))
             if index >= math.prod(dimensions) or inside >= int(db.types[int(edge["type"])]["size"]):
-                return None
+                return fallback
         elif offset >= int(db.types[int(edge["type"])]["size"]):
-            return None
+            return fallback
         child = self._child(db.strings[int(edge["name"])], edge)
         if dimensions:
             indices = np.unravel_index(index, dimensions)
             child = child[tuple(int(i) for i in indices)]
-        return child.find(address)
+        found = child.find(address)
+        return fallback if found is None else found
 
-    def _bulk_indices(self, addresses: np.ndarray, write: bool) -> tuple[np.ndarray, np.ndarray]:
-        layout, widths, ids = self.database.register_layout()
+    def _bulk_indices(
+        self,
+        addresses: np.ndarray,
+        write: bool,
+        *,
+        include_mem: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        layout, widths, ids = self.database.register_layout(include_mem=include_mem)
         indices = np.searchsorted(layout, addresses)
         if np.any(indices >= len(layout)) or np.any(layout[indices] != addresses):
-            raise KeyError("Bulk I/O requires declared register start addresses")
+            raise KeyError("Bulk I/O requires declared register or included memory-word start addresses")
         selected = ids[indices]
         required = WRITE if write else READ
         for type_id in np.unique(selected):
@@ -221,17 +242,24 @@ class Node:
                 check_read_allowed(_ReadGuard(self.path, descriptor.on_read))
         return widths[indices], selected
 
-    def read_many(self, addresses: Sequence[int] | np.ndarray, *, batch_size: int = 65536) -> np.ndarray:
+    def read_many(
+        self,
+        addresses: Sequence[int] | np.ndarray,
+        *,
+        batch_size: int = 65536,
+        include_mem: bool = False,
+    ) -> np.ndarray:
         """Policy-checked vector I/O using the existing master's read_many contract.
 
-        Addresses must be register starts. Reads retain input shape/order. Hardware
-        read side effects still occur, just as for individual register reads.
+        Addresses must be declared register starts, or memory-word starts with
+        ``include_mem=True``. Reads retain input shape/order; hardware read side
+        effects occur just as for individual reads.
         """
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
         addresses = _addresses(addresses)
         flat = addresses.reshape(-1)
-        widths, _ = self._bulk_indices(flat, False)
+        widths, _ = self._bulk_indices(flat, False, include_mem=include_mem)
         result = np.empty(len(flat), dtype=object if np.any(widths > 8) else np.uint64)
         master = self._context.require_master()
         for first in range(0, len(flat), batch_size):
@@ -249,6 +277,7 @@ class Node:
         values: Sequence[int] | np.ndarray,
         *,
         batch_size: int = 65536,
+        include_mem: bool = False,
     ) -> None:
         """Raw register writes in transport batches, with the same policy as write()."""
         if batch_size <= 0:
@@ -258,7 +287,7 @@ class Node:
         if values.shape != addresses.shape:
             raise ValueError("addresses and values must have the same shape")
         flat, values = addresses.reshape(-1), values.reshape(-1)
-        widths, _ = self._bulk_indices(flat, True)
+        widths, _ = self._bulk_indices(flat, True, include_mem=include_mem)
         master = self._context.require_master()
         for first in range(0, len(flat), batch_size):
             last = first + batch_size
@@ -268,16 +297,20 @@ class Node:
             ]
             master.write_many(ops)
 
-    def snapshot(self, *, batch_size: int = 65536) -> np.ndarray:
-        """Readable register values in ascending address order (no proxy expansion).
+    def snapshot(self, *, batch_size: int = 65536, include_mem: bool = False) -> np.ndarray:
+        """Readable values in address order; memory contents require explicit opt-in.
 
-        ``snapshot_addresses()`` returns the corresponding addresses. Write-only
-        registers are omitted; destructive reads obey no_side_effects().
+        Write-only nodes are omitted. Declared registers within memories remain
+        included by default; untyped memory words are never implicitly dumped.
         """
-        return self.read_many(self.snapshot_addresses(), batch_size=batch_size)
+        return self.read_many(
+            self.snapshot_addresses(include_mem=include_mem),
+            batch_size=batch_size,
+            include_mem=include_mem,
+        )
 
-    def snapshot_addresses(self) -> np.ndarray:
-        addresses, _, ids = self.database.register_layout()
+    def snapshot_addresses(self, *, include_mem: bool = False) -> np.ndarray:
+        addresses, _, ids = self.database.register_layout(include_mem=include_mem)
         readable = np.array(
             [bool(self._context.type(int(i)).access & READ) for i in range(len(self.database.types))]
         )
@@ -349,12 +382,190 @@ class NodeArray:
         for index in range(len(self)):
             yield self._element(index, cache=False)
 
-    def walk(self, *, include_fields: bool = False, include_containers: bool = False) -> Iterator[Node]:
+    def walk(
+        self,
+        *,
+        include_fields: bool = False,
+        include_containers: bool = False,
+        include_mem: bool = True,
+    ) -> Iterator[Node]:
         for child in self:
-            yield from child.walk(include_fields=include_fields, include_containers=include_containers)
+            yield from child.walk(
+                include_fields=include_fields,
+                include_containers=include_containers,
+                include_mem=include_mem,
+            )
 
     def __repr__(self) -> str:
         return f"<NodeArray {self.path} shape={self.shape}>"
+
+
+class Memory(Node):
+    """A lazy memory window with bounded, contiguous master batches.
+
+    Integer access transfers one word; slices are NumPy snapshots, not live views.
+    Array-of-memory navigation remains lazy. Word strides follow SystemRDL's
+    power-of-two storage slots, including unusual widths such as 24 bits.
+    """
+
+    def __init__(
+        self,
+        context: _Context,
+        type_id: int,
+        name: str,
+        address: int,
+        path: str,
+        parent: Node | None = None,
+    ) -> None:
+        super().__init__(context, type_id, name, address, path, parent)
+        self.size = self.size_bytes = int(self._type.row["size"])
+        self.width = self.memwidth = self.word_width = self._type.width
+        self.entries = self.mementries = self.depth = self._type.metadata.get("entries")
+        self.base_address = address
+        self.is_readable = bool(self._type.access & READ)
+        self.is_writable = bool(self._type.access & WRITE)
+        self._width_bytes = (self.width + 7) // 8
+        self.stride = self.size // self.entries if self.entries is not None else 0
+        self._mask = (1 << self.width) - 1
+        self._dtype = np.dtype(
+            object if self.width > 64 else f"u{next(w for w in (1, 2, 4, 8) if w * 8 >= self.width)}"
+        )
+
+    def _require_geometry(self) -> None:
+        if not self.width or self.entries is None:
+            raise NotSupportedError(
+                f"{self.path}: legacy database lacks memory geometry/access policy; re-export the RDL"
+            )
+
+    def __len__(self) -> int:
+        self._require_geometry()
+        return self.entries
+
+    def _index(self, index: int) -> int:
+        self._require_geometry()
+        index = operator.index(index)
+        if index < 0:
+            index += self.entries
+        if not 0 <= index < self.entries:
+            raise IndexError(f"{self.path}: memory index {index} out of range")
+        return index
+
+    def _range(self, start: int, count: int | None) -> tuple[int, int]:
+        self._require_geometry()
+        start = operator.index(start)
+        count = self.entries - start if count is None else operator.index(count)
+        if start < 0 or count < 0 or start > self.entries or count > self.entries - start:
+            raise IndexError(f"{self.path}: memory range ({start}, {count}) out of bounds")
+        return start, count
+
+    def _slice(self, index: slice) -> tuple[int, int]:
+        start, stop, step = index.indices(len(self))
+        if step != 1:
+            raise ValueError("Memory slices require unit stride")
+        return start, max(0, stop - start)
+
+    def _check_access(self, write: bool) -> None:
+        self._require_geometry()
+        if not (self.is_writable if write else self.is_readable):
+            raise AccessError(self.path, self._type.metadata["sw"])
+
+    def __getitem__(self, index: int | slice | str) -> int | np.ndarray | Node | NodeArray:
+        if isinstance(index, str):
+            return super().__getitem__(index)
+        if isinstance(index, slice):
+            start, count = self._slice(index)
+            return self.read(start, count)
+        index = self._index(index)
+        self._check_access(False)
+        return (
+            self._context.require_master().read(
+                self.address + index * self.stride,
+                self._width_bytes,
+            )
+            & self._mask
+        )
+
+    def __setitem__(self, index: int | slice, value: int | Sequence[int] | np.ndarray) -> None:
+        if isinstance(index, slice):
+            start, count = self._slice(index)
+            self.write(value, start, count)
+            return
+        index = self._index(index)
+        self._check_access(True)
+        value = operator.index(value)
+        if not 0 <= value <= self._mask:
+            raise ValueError(f"{self.path} requires unsigned {self.width}-bit words")
+        self._context.require_master().write(
+            self.address + index * self.stride,
+            value,
+            self._width_bytes,
+        )
+
+    def __iter__(self) -> Iterator[int]:
+        for index in range(len(self)):
+            yield self[index]
+
+    def read(self, start: int = 0, count: int | None = None, *, batch_size: int = 65536) -> np.ndarray:
+        """Read all or a strict word range; each contiguous chunk uses read_many."""
+        start, count = self._range(start, count)
+        self._check_access(False)
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        result = np.empty(count, dtype=self._dtype)
+        master = self._context.require_master()
+        for first in range(0, count, batch_size):
+            stop = min(first + batch_size, count)
+            base = self.address + (start + first) * self.stride
+            ops = [AccessOp(base + i * self.stride, width=self._width_bytes) for i in range(stop - first)]
+            result[first:stop] = master.read_many(ops)
+        result &= self._mask
+        return result
+
+    def write(
+        self,
+        values: int | Sequence[int] | np.ndarray,
+        start: int = 0,
+        count: int | None = None,
+        *,
+        batch_size: int = 65536,
+    ) -> None:
+        """Write a vector or broadcast a scalar, validating the entire range first."""
+        self._check_access(True)
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        values = np.asarray(values)
+        if values.ndim > 1:
+            raise ValueError("Memory writes require a scalar or one-dimensional array")
+        if values.ndim and count is None:
+            count = len(values)
+        start, count = self._range(start, count)
+        if values.ndim and len(values) != count:
+            raise ValueError("Memory write value count does not match the selected range")
+        if values.size and values.dtype.kind not in "biuO":
+            raise TypeError("Memory words must be integers")
+        if values.dtype.kind == "O" or values.ndim == 0:
+            for value in values.reshape(-1):
+                if not 0 <= operator.index(value) <= self._mask:
+                    raise ValueError(f"{self.path} requires unsigned {self.width}-bit words")
+        elif np.any(values < 0) or (self.width < 64 and np.any(values > self._mask)):
+            raise ValueError(f"{self.path} requires unsigned {self.width}-bit words")
+        if values.ndim == 0:
+            values = np.broadcast_to(values, (count,))
+        master = self._context.require_master()
+        for first in range(0, count, batch_size):
+            stop = min(first + batch_size, count)
+            base = self.address + (start + first) * self.stride
+            ops = [
+                AccessOp(base + i * self.stride, int(v), self._width_bytes)
+                for i, v in enumerate(values[first:stop])
+            ]
+            master.write_many(ops)
+
+    def read_block(self, start: int, count: int) -> np.ndarray:
+        return self.read(start, count)
+
+    def write_block(self, start: int, values: Sequence[int] | np.ndarray) -> None:
+        self.write(values, start)
 
 
 class _ReadGuard:
@@ -548,7 +759,7 @@ def _make_node(
     parent: Node | None,
 ) -> Node:
     kind = int(context.database.types[type_id]["kind"])
-    cls = Register if kind == REGISTER else Field if kind == FIELD else Node
+    cls = Register if kind == REGISTER else Field if kind == FIELD else Memory if kind == MEMORY else Node
     return cls(context, type_id, name, address, path, parent)
 
 

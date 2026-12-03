@@ -12,6 +12,7 @@ import numpy as np
 
 from ..datadriven.database import (
     FIELD,
+    MEMORY,
     ON_READ,
     ON_WRITE,
     REGISTER,
@@ -198,13 +199,22 @@ class SignoffAdapter:
                 )
 
     def iter_paths(self) -> Iterator[tuple[str, int]]:
-        """Expand paths only when serializing evidence, never when running checks."""
+        """Expand register paths only when serializing evidence."""
+        for path, address, _ in self._iter_nodes(REGISTER):
+            yield path, address
+
+    def iter_memory_paths(self) -> Iterator[tuple[str, int, int]]:
+        """One record per memory window, never one per memory word."""
+        yield from self._iter_nodes(MEMORY)
+
+    def _iter_nodes(self, wanted: int) -> Iterator[tuple[str, int, int]]:
         database = self.database
 
-        def walk(type_id: int, path: str, address: int) -> Iterator[tuple[str, int]]:
+        def walk(type_id: int, path: str, address: int) -> Iterator[tuple[str, int, int]]:
             kind = int(database.types[type_id]["kind"])
+            if kind == wanted:
+                yield path, address, type_id
             if kind == REGISTER:
-                yield path, address
                 return
             if kind == FIELD:
                 return

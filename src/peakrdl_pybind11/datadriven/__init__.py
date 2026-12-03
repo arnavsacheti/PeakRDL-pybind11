@@ -12,10 +12,11 @@ the compiled backend. ``read(raw=True)`` skips immutable value construction.
 """
 
 from .database import RegisterDatabase, build_database, export_datadriven, load_database
-from .runtime import Field, Node, NodeArray, Register, create, load
+from .runtime import Field, Memory, Node, NodeArray, Register, create, load
 
 __all__ = [
     "Field",
+    "Memory",
     "Node",
     "NodeArray",
     "Register",
