@@ -100,7 +100,8 @@ def make_rdl(shape: str, n: int) -> tuple[str, str]:
     if tail:
         defs += _regfile("tail_t", tail)
         instances.append(f"  tail_t tail @ {blocks * stride:#x};")
-        expr = f"s.tail.r{tail - 1}"
+        # Keep ``expr`` on the shape's own (arrayed / flat) path: probing the tail would
+        # compare different navigation depths across sizes and void the latency gate.
     return defs + "addrmap top {\n" + "\n".join(instances) + "\n};\n", expr
 
 
