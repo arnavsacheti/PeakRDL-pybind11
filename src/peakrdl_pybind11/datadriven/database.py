@@ -1,0 +1,289 @@
+"""Compact, pickle-free SystemRDL database. Arrays are never unrolled at export."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from systemrdl.node import AddressableNode, Node, RootNode
+
+CONTAINER, REGISTER, FIELD, MEMORY = range(4)
+READ, WRITE = 1, 2
+ON_READ = (None, "rclr", "rset", "ruser")
+ON_WRITE = (None, "woset", "woclr", "wot", "wzs", "wzc", "wzt", "wclr", "wset", "wuser")
+TYPE_DTYPE = np.dtype(
+    [
+        ("kind", "u1"),
+        ("size", "<u8"),
+        ("width", "<u4"),
+        ("lsb", "<u4"),
+        ("accesswidth", "<u4"),
+        ("access", "u1"),
+        ("on_read", "u1"),
+        ("on_write", "u1"),
+        ("first", "<u4"),
+        ("count", "<u4"),
+    ]
+)
+EDGE_DTYPE = np.dtype(
+    [
+        ("type", "<u4"),
+        ("name", "<u4"),
+        ("offset", "<u8"),
+        ("stride", "<u8"),
+        ("first_dim", "<u4"),
+        ("ndim", "<u2"),
+    ]
+)
+
+
+class RegisterDatabase:
+    """Type/edge/dimension tables plus a shared string pool, independent of the compiler.
+
+    An edge describes one child declaration, including its entire array. Repeated
+    regfile/register layouts share types even when their RDL type names differ.
+    Loading and creating a SoC do not expand arrays or construct register objects.
+    """
+
+    def __init__(
+        self,
+        types: np.ndarray,
+        edges: np.ndarray,
+        dims: np.ndarray,
+        metadata: dict,
+    ) -> None:
+        self.types, self.edges, self.dims = types, edges, dims
+        self.metadata = metadata
+        self.strings: list[str] = metadata["strings"]
+        self.type_metadata: list[dict] = metadata["types"]
+        self.root_type: int = metadata["root_type"]
+        self.name: str = metadata["name"]
+        self.address: int = metadata["address"]
+        self._layout: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        for table in (types, edges, dims):
+            table.flags.writeable = False
+
+    def dimensions(self, edge: np.void) -> tuple[int, ...]:
+        first, count = int(edge["first_dim"]), int(edge["ndim"])
+        return tuple(int(d) for d in self.dims[first : first + count])
+
+    def child_rows(self, type_id: int) -> np.ndarray:
+        row = self.types[type_id]
+        first, count = int(row["first"]), int(row["count"])
+        return self.edges[first : first + count]
+
+    @property
+    def register_count(self) -> int:
+        counts: dict[int, int] = {}
+
+        def count(type_id: int) -> int:
+            if type_id not in counts:
+                row = self.types[type_id]
+                counts[type_id] = (
+                    1
+                    if row["kind"] == REGISTER
+                    else sum(
+                        count(int(e["type"])) * math.prod(self.dimensions(e))
+                        for e in self.child_rows(type_id)
+                    )
+                )
+            return counts[type_id]
+
+        return count(self.root_type)
+
+    @property
+    def table_bytes(self) -> int:
+        return self.types.nbytes + self.edges.nbytes + self.dims.nbytes
+
+    def save(self, path: str | Path) -> Path:
+        """Write one compressed NPZ, containing only primitive arrays and UTF-8 JSON."""
+        path = Path(path)
+        if path.suffix != ".npz":
+            path = path / "registers.npz"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        metadata = json.dumps(self.metadata, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        np.savez_compressed(
+            path,
+            types=self.types,
+            edges=self.edges,
+            dims=self.dims,
+            metadata=np.frombuffer(metadata, dtype=np.uint8),
+        )
+        return path
+
+    def register_layout(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Materialize sorted addresses/byte widths/type IDs only for explicit bulk I/O.
+
+        This costs about 16 bytes per register, not one Python object per register.
+        Small repeated type layouts are cached during expansion, not per instance.
+        """
+        if self._layout is not None:
+            return self._layout
+        cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+        def expand(type_id: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+            if type_id in cache:
+                return cache[type_id]
+            row = self.types[type_id]
+            if row["kind"] == REGISTER:
+                return (
+                    np.zeros(1, dtype=np.uint64),
+                    np.array([int(row["width"]) // 8], dtype=np.uint32),
+                    np.array([type_id], dtype=np.uint32),
+                )
+            parts: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+            for edge in self.child_rows(type_id):
+                addr, widths, ids = expand(int(edge["type"]))
+                if not len(addr):
+                    continue
+                n = math.prod(self.dimensions(edge))
+                if n != 1:
+                    addr = (
+                        np.arange(n, dtype=np.uint64)[:, None] * int(edge["stride"]) + addr[None, :]
+                    ).reshape(-1)
+                    widths, ids = np.tile(widths, n), np.tile(ids, n)
+                parts.append((addr + int(edge["offset"]), widths, ids))
+            if parts:
+                result = tuple(np.concatenate([part[i] for part in parts]) for i in range(3))
+            else:
+                result = (
+                    np.empty(0, dtype=np.uint64),
+                    np.empty(0, dtype=np.uint32),
+                    np.empty(0, dtype=np.uint32),
+                )
+            if len(result[0]) <= 4096:
+                cache[type_id] = result
+            return result
+
+        addresses, widths, ids = expand(self.root_type)
+        addresses += self.address
+        order = np.argsort(addresses, kind="stable")
+        self._layout = addresses[order], widths[order], ids[order]
+        return self._layout
+
+
+def load_database(path: str | Path) -> RegisterDatabase:
+    """Read a database file or an export directory; never execute generated code."""
+    path = Path(path)
+    if path.is_dir():
+        path /= "registers.npz"
+    with np.load(path, allow_pickle=False) as data:
+        metadata = json.loads(data["metadata"].tobytes())
+        if metadata.get("version") != 1:
+            raise ValueError("Unsupported data-driven register database version")
+        return RegisterDatabase(data["types"], data["edges"], data["dims"], metadata)
+
+
+def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
+    """Deduplicate an elaborated tree without visiting array elements.
+
+    Compiler-normalized global type names include lexical parameters and dynamic
+    property overrides. Cache by that identity before walking children; a
+    structural key also merges equivalent independent definitions.
+    """
+    from systemrdl.node import AddressableNode, FieldNode, MemNode, RegNode, RootNode
+
+    top = root.top if isinstance(root, RootNode) else root
+    types: list[tuple] = []
+    edges: list[tuple] = []
+    dims: list[int] = []
+    strings: list[str] = []
+    string_ids: dict[str, int] = {}
+    metadata: list[dict] = []
+    structural: dict[tuple, int] = {}
+    shared: dict[tuple, int] = {}
+
+    def intern(text: str) -> int:
+        if text not in string_ids:
+            string_ids[text] = len(strings)
+            strings.append(text)
+        return string_ids[text]
+
+    def visit(node: Node) -> int:
+        kind, size, width, lsb, accesswidth, access, on_read, on_write = CONTAINER, 0, 0, 0, 0, 0, 0, 0
+        extra: dict = {"description": node.get_property("desc")}
+        if isinstance(node, FieldNode):
+            kind, width, lsb = FIELD, node.width, node.low
+            access = (READ if node.is_sw_readable else 0) | (WRITE if node.is_sw_writable else 0)
+            effect = node.get_property("onread")
+            on_read = ON_READ.index(effect.name if effect is not None else None)
+            effect = node.get_property("onwrite")
+            on_write = ON_WRITE.index(effect.name if effect is not None else None)
+            reset = node.get_property("reset")
+            extra["reset"] = reset if isinstance(reset, int) else None
+            encode = node.get_property("encode")
+            if encode is not None:
+                extra["encode"] = {name: int(member) for name, member in encode.__members__.items()}
+                extra["enum_name"] = encode.__name__
+            extra["sw"] = node.get_property("sw").name
+        elif isinstance(node, RegNode):
+            kind, width, size = REGISTER, node.get_property("regwidth"), node.size
+            accesswidth = node.get_property("accesswidth")
+        elif isinstance(node, AddressableNode):
+            kind, size = (MEMORY if isinstance(node, MemNode) else CONTAINER), node.size
+        else:
+            raise TypeError(f"Unsupported database node: {type(node).__name__}")
+        meta_key = json.dumps(extra, sort_keys=True, separators=(",", ":"))
+        attributes = kind, size, width, lsb, accesswidth, access, on_read, on_write
+        # Elaboration deep-copies children even for repeated type instances.
+        # The compiler's normalized type identity avoids re-walking those copies.
+        # Imported trees without definition/name information use child identity.
+        identity = node.get_global_type_name()
+        if identity is None:
+            identity = id(node.inst.children)
+        shared_key = (identity, attributes, meta_key)
+        if shared_key in shared:
+            return shared[shared_key]
+        child_specs = []
+        for child in node.children(unroll=False):
+            if not isinstance(child, (AddressableNode, FieldNode)):
+                continue  # Signals have no software address or access API.
+            child_type = visit(child)
+            is_addressable = isinstance(child, AddressableNode)
+            dimensions = tuple(child.array_dimensions or ()) if is_addressable else ()
+            child_specs.append(
+                (
+                    child_type,
+                    intern(child.inst_name),
+                    child.raw_address_offset if is_addressable else 0,
+                    (child.array_stride or 0) if is_addressable else 0,
+                    dimensions,
+                )
+            )
+        key = attributes, meta_key, tuple(child_specs)
+        if key not in structural:
+            type_id = len(types)
+            structural[key] = type_id
+            first = len(edges)
+            for child_type, name, offset, stride, dimensions in child_specs:
+                edges.append((child_type, name, offset, stride, len(dims), len(dimensions)))
+                dims.extend(dimensions)
+            types.append((*attributes, first, len(child_specs)))
+            metadata.append(extra)
+        shared[shared_key] = structural[key]
+        return structural[key]
+
+    root_type = visit(top)
+    return RegisterDatabase(
+        np.array(types, dtype=TYPE_DTYPE),
+        np.array(edges, dtype=EDGE_DTYPE),
+        np.array(dims, dtype=np.uint64),
+        {
+            "version": 1,
+            "root_type": root_type,
+            "name": top.inst_name,
+            "address": top.absolute_address,
+            "strings": strings,
+            "types": metadata,
+        },
+    )
+
+
+def export_datadriven(root: RootNode | AddressableNode, out_dir: str | Path) -> Path:
+    """Export a build-free register database; return its NPZ path."""
+    return build_database(root).save(out_dir)
