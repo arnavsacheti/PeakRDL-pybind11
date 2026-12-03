@@ -427,9 +427,10 @@ addrmap hierarchical_soc {
             # Verify main bindings file exists
             assert os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings.cpp'))
             
-            # Should have chunk files (one per regfile: peripheral1 and peripheral2)
+            # All four registers share one structural type, so only the
+            # first hierarchy group needs a register-binding chunk.
             assert os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings_0.cpp'))
-            assert os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings_1.cpp'))
+            assert not os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings_1.cpp'))
             
             # Read main bindings file
             with open(os.path.join(tmpdir, 'hierarchical_soc_bindings.cpp')) as f:
@@ -437,7 +438,7 @@ addrmap hierarchical_soc {
             
             # Verify it has forward declarations and calls to chunk functions
             assert 'bind_registers_chunk_0' in main_content
-            assert 'bind_registers_chunk_1' in main_content
+            assert 'bind_registers_chunk_1' not in main_content
             
             # Read chunk file and verify it has register bindings
             with open(os.path.join(tmpdir, 'hierarchical_soc_bindings_0.cpp')) as f:
@@ -451,7 +452,7 @@ addrmap hierarchical_soc {
             
             assert 'hierarchical_soc_bindings.cpp' in cmake_content
             assert 'hierarchical_soc_bindings_0.cpp' in cmake_content
-            assert 'hierarchical_soc_bindings_1.cpp' in cmake_content
+            assert 'hierarchical_soc_bindings_1.cpp' not in cmake_content
     
     def test_no_split_bindings(self):
         """Test that bindings are not split when below threshold"""
@@ -566,6 +567,7 @@ addrmap hierarchical_soc {
             lstrip_blocks=True,
         )
         env.filters["pybind_name"] = exporter._pybind_name_from_node
+        env.filters["register_type"] = exporter._register_type_name
         env.filters["safe_id"] = exporter._sanitize_identifier
         env.filters["named_type"] = exporter._named_type_for_node
         env.filters["members"] = exporter._members_for_node
@@ -620,6 +622,7 @@ addrmap hierarchical_soc {
             lstrip_blocks=True,
         )
         env.filters["pybind_name"] = exporter._pybind_name_from_node
+        env.filters["register_type"] = exporter._register_type_name
         env.filters["safe_id"] = exporter._sanitize_identifier
         env.filters["named_type"] = exporter._named_type_for_node
         env.filters["members"] = exporter._members_for_node
@@ -667,6 +670,7 @@ addrmap hierarchical_soc {
             lstrip_blocks=True,
         )
         env.filters["pybind_name"] = exporter._pybind_name_from_node
+        env.filters["register_type"] = exporter._register_type_name
         env.filters["safe_id"] = exporter._sanitize_identifier
         env.filters["named_type"] = exporter._named_type_for_node
         env.filters["members"] = exporter._members_for_node

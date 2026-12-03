@@ -27,7 +27,7 @@
 #}
 {% for array in nodes.arrays if array.kind == "reg" %}
 {% set _entry_name = array.node | pybind_name %}
-{% set _entry_t = _entry_name ~ "_t" %}
+{% set _entry_t = (array.node | register_type) ~ "_t" %}
 {% set _dims = array.dimensions %}
 {% set _strides = array.strides %}
 {% if _dims | length == 1 %}
@@ -38,7 +38,8 @@ public:
         : ArrayBase<{{ _entry_t }}>(
               "{{ array.node.inst_name | safe_id }}", base_offset,
               0x{{ "%x" | format(array.relative_offset) }},
-              {{ _dims[0] }}, {{ _strides[0] }}) {}
+              {{ _dims[0] }}, {{ _strides[0] }},
+              "{{ array.node.inst_name | safe_id }}", {{ array.node | register_index }}) {}
 };
 
 {% else %}
@@ -60,7 +61,8 @@ public:
     {{ _entry_name }}_inner_0_array_t(uint64_t base_offset)
         : ArrayBase<{{ _entry_t }}>(
               "", base_offset, 0x0,
-              {{ _dims[-1] }}, {{ _strides[-1] }}) {}
+              {{ _dims[-1] }}, {{ _strides[-1] }},
+              "{{ array.node.inst_name | safe_id }}", {{ array.node | register_index }}) {}
 };
 
 {# Intermediate levels: iterate from level 1 (one out from innermost)

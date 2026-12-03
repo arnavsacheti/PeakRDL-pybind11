@@ -92,11 +92,11 @@ class TestMemoryIntegration:
             assert 'class integration_test__ctrl_mem_t' in descriptor_content
             assert 'MemoryBase<integration_test__ctrl_mem__entry_t>' in descriptor_content
             
-            # Verify entry register constructor passes (base, relative, width)
-            # to RegisterBase. The entry's relative address is 0 -- the
-            # memory contributes the +0x1000 via MemoryBase's relative_offset.
-            assert 'integration_test__ctrl_mem__entry_t(uint64_t base_offset)' in descriptor_content
-            assert 'RegisterBase("entry", base_offset, 0x0, 4)' in descriptor_content
+            # MemoryBase supplies the entry name, relative offset and
+            # metadata index instead of baking them into its shared type.
+            assert 'integration_test__ctrl_mem__entry_t(const std::string& name, uint64_t base_offset,' in descriptor_content
+            assert 'RegisterBase(name, base_offset, relative_offset, 4, metadata_index)' in descriptor_content
+            assert '"entry", 0x0,' in descriptor_content
             assert '"ctrl_mem", base_offset' in descriptor_content
             assert '0x1000,' in descriptor_content
             

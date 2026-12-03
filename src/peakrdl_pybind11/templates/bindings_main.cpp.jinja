@@ -168,6 +168,7 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
     py::class_<FieldBase>(m, "FieldBase")
         .def_property_readonly("name", &FieldBase::name)
         .def_property_readonly("offset", &FieldBase::offset)
+        .def_property_readonly("_rdl_index", &FieldBase::metadata_index)
         .def_property_readonly("lsb", &FieldBase::lsb)
         .def_property_readonly("msb", &FieldBase::msb)
         .def_property_readonly("width", &FieldBase::width)
@@ -181,6 +182,7 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
     py::class_<RegisterBase>(m, "RegisterBase")
         .def_property_readonly("name", &RegisterBase::name)
         .def_property_readonly("offset", &RegisterBase::offset)
+        .def_property_readonly("_rdl_index", &RegisterBase::metadata_index)
         .def_property_readonly("width", &RegisterBase::width)
         .def("read", &RegisterBase::read, "Read register value")
         .def("write", &RegisterBase::write, "Write register value")
@@ -207,6 +209,7 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
     bind_registers_chunk_{{ i }}(m);
     {% endfor %}
 
+    // BEGIN INSTANCE BINDINGS
     {% for regfile in nodes.regfiles %}
     // Regfile class: {{ regfile.get_path() }}
     py::class_<{{ regfile | pybind_name }}_t, NodeBase>(m, "{{ regfile | pybind_name }}_t"{% if regfile.get_property('desc') %}, "{{ regfile.get_html_desc() | cpp_string }}"{% endif %}, py::dynamic_attr())
@@ -256,7 +259,7 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
         .def(py::init<uint64_t>())
         .def("__len__", &{{ mem | pybind_name }}_t::size, "Get number of entries")
         .def("__getitem__",
-            []({{ mem | pybind_name }}_t &mem, size_t i) -> {{ entry_reg | pybind_name }}_t& {
+            []({{ mem | pybind_name }}_t &mem, size_t i) -> {{ entry_reg | register_type }}_t& {
                 if (i >= mem.size()) {
                     throw py::index_error("Memory index out of range");
                 }
@@ -319,4 +322,5 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
         {% endif %}
         {% endfor %}
         ;
+    // END INSTANCE BINDINGS
 }
