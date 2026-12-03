@@ -61,6 +61,12 @@ class Exporter(ExporterSubcommandPlugin):
     def add_exporter_arguments(self, arg_group: "argparse._ActionsContainer") -> None:
         """Add exporter-specific arguments to the command line"""
         arg_group.add_argument(
+            "--backend",
+            choices=("native", "data"),
+            default="native",
+            help="native generates C++; data writes a build-free registers.npz database",
+        )
+        arg_group.add_argument(
             "--soc-name",
             dest="soc_name",
             metavar="NAME",
@@ -149,6 +155,12 @@ class Exporter(ExporterSubcommandPlugin):
         # returns truthy we are done here. ``--explore`` is post-export
         # and goes through ``run_post_handlers`` below.
         if _cli.try_handle(options):
+            return
+
+        if getattr(options, "backend", "native") == "data":
+            from .datadriven import export_datadriven
+
+            export_datadriven(top_node, options.output)
             return
 
         exporter = Pybind11Exporter()

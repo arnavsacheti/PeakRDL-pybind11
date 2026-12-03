@@ -3,9 +3,9 @@
 
 Shapes (all registers have 4 fields, 64 registers per regfile):
 
-* ``flat``       - N/64 separately instantiated regfiles (worst case: one
-                   generated C++ class per instance path).
-* ``arrayed``    - one ``rf_t blk[N/64]`` array (classes emitted once).
+* ``flat``       - N/64 separately instantiated regfiles (parent classes and
+                   per-path metadata still grow; register classes are shared).
+* ``arrayed``    - one ``rf_t blk[N/64]`` array.
 * ``replicated`` - 16 distinct regfile types, each arrayed (fixed type
                    count, growing instance count).
 
@@ -19,12 +19,13 @@ Gates are same-run ratios, not host-dependent absolutes::
 
     python benchmarks/scaling.py --sizes 1024 16384 --out result.json
     python benchmarks/scaling.py --sizes 1024 16384 --build --check baseline.json
+    python benchmarks/scaling.py --backend data --sizes 1024 16384 100000 1048576 --out data.json
 
 ``--check`` fails (exit 1) when, within this run, access latency at the
 largest N exceeds ``--latency-ratio`` x the smallest N, when metrics that
-must not grow with instance count (arrayed/replicated .so size, import
-time) grow more than ``--flat-ratio``, or when any time metric regresses
-more than ``--regress-ratio`` against the baseline file.
+must not grow with instance count (register-type codegen for every shape,
+arrayed/replicated generated and .so size) grow more than ``--flat-ratio``,
+or when any time metric regresses more than ``--regress-ratio`` against the baseline.
 """
 
 from __future__ import annotations
@@ -48,8 +49,9 @@ SHAPES = ("flat", "arrayed", "replicated")
 
 # Metrics that must stay ~flat as N grows for these shapes.
 FLAT_METRICS = {
-    "arrayed": ("so_bytes", "gen_bytes"),
-    "replicated": ("so_bytes", "gen_bytes"),
+    "flat": ("register_type_codegen_bytes",),
+    "arrayed": ("so_bytes", "gen_bytes", "register_type_codegen_bytes"),
+    "replicated": ("so_bytes", "gen_bytes", "register_type_codegen_bytes"),
 }
 # Time metrics compared against a baseline file.
 REGRESS_METRICS = ("export_s", "import_s", "create_s", "build_wall_s", "read_us", "write_us")
@@ -61,30 +63,45 @@ REG_T = (
 )
 
 
-def _regfile(name: str) -> str:
-    body = "\n".join(f"  r_t r{i} @ {i * 4:#x};" for i in range(REGS_PER_BLOCK))
+def _regfile(name: str, count: int = REGS_PER_BLOCK) -> str:
+    body = "\n".join(f"  r_t r{i} @ {i * 4:#x};" for i in range(count))
     return f"regfile {name} {{\n{body}\n}};\n"
 
 
 def make_rdl(shape: str, n: int) -> tuple[str, str]:
-    """Return (rdl_text, python expression for the last register under ``s``)."""
-    blocks = max(1, n // REGS_PER_BLOCK)
-    last = REGS_PER_BLOCK - 1
+    """Return exactly N registers, plus an expression for the last one under ``s``."""
+    if n < 1:
+        raise ValueError("n must be positive")
+    blocks, tail = divmod(n, REGS_PER_BLOCK)
+    stride = REGS_PER_BLOCK * 4
+    defs = REG_T
+    instances: list[str] = []
     if shape == "flat":
-        inst = "\n".join(f"  rf_t blk{j} @ {j * REGS_PER_BLOCK * 4:#x};" for j in range(blocks))
-        return REG_T + _regfile("rf_t") + f"addrmap top {{\n{inst}\n}};\n", f"s.blk{blocks - 1}.r{last}"
-    if shape == "arrayed":
-        inst = f"  rf_t blk[{blocks}] @ 0x0 += {REGS_PER_BLOCK * 4:#x};"
-        return REG_T + _regfile("rf_t") + f"addrmap top {{\n{inst}\n}};\n", f"s.blk[{blocks - 1}].r{last}"
-    if shape == "replicated":
-        per = max(1, blocks // N_TYPES)
-        defs = "".join(_regfile(f"rf{t}_t") for t in range(N_TYPES))
-        stride = REGS_PER_BLOCK * 4
-        inst = "\n".join(
-            f"  rf{t}_t t{t}[{per}] @ {t * per * stride:#x} += {stride:#x};" for t in range(N_TYPES)
-        )
-        return REG_T + defs + f"addrmap top {{\n{inst}\n}};\n", f"s.t{N_TYPES - 1}[{per - 1}].r{last}"
-    raise ValueError(shape)
+        defs += _regfile("rf_t")
+        instances = [f"  rf_t blk{j} @ {j * stride:#x};" for j in range(blocks)]
+        expr = f"s.blk{blocks - 1}.r{REGS_PER_BLOCK - 1}"
+    elif shape == "arrayed":
+        defs += _regfile("rf_t")
+        if blocks:
+            instances = [f"  rf_t blk[{blocks}] @ 0x0 += {stride:#x};"]
+        expr = f"s.blk[{blocks - 1}].r{REGS_PER_BLOCK - 1}"
+    elif shape == "replicated":
+        defs += "".join(_regfile(f"rf{t}_t") for t in range(N_TYPES))
+        per, remainder = divmod(blocks, N_TYPES)
+        offset = 0
+        for t in range(N_TYPES):
+            count = per + (t < remainder)
+            if count:
+                instances.append(f"  rf{t}_t t{t}[{count}] @ {offset:#x} += {stride:#x};")
+                expr = f"s.t{t}[{count - 1}].r{REGS_PER_BLOCK - 1}"
+                offset += count * stride
+    else:
+        raise ValueError(shape)
+    if tail:
+        defs += _regfile("tail_t", tail)
+        instances.append(f"  tail_t tail @ {blocks * stride:#x};")
+        expr = f"s.tail.r{tail - 1}"
+    return defs + "addrmap top {\n" + "\n".join(instances) + "\n};\n", expr
 
 
 _BUILD_HELPER = """
@@ -101,11 +118,25 @@ _EXPORT_CHILD = """
 import json, resource, sys, time
 sys.path.insert(0, sys.argv[3])
 from systemrdl import RDLCompiler
-from peakrdl_pybind11 import Pybind11Exporter
+if sys.argv[4] == "data":
+    from peakrdl_pybind11.datadriven import build_database
+else:
+    from peakrdl_pybind11 import Pybind11Exporter
+start = time.perf_counter()
 c = RDLCompiler(); c.compile_file(sys.argv[1]); root = c.elaborate()
+compile_s = time.perf_counter() - start
+compile_peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 t = time.perf_counter()
-Pybind11Exporter().export(root.top, sys.argv[2], soc_name="soc", split_by_hierarchy=True)
-print(json.dumps({"export_s": time.perf_counter() - t, "maxrss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))
+if sys.argv[4] == "data":
+    db = build_database(root); db.save(sys.argv[2])
+    extra = {"register_count": db.register_count, "type_count": len(db.types), "table_bytes": db.table_bytes}
+else:
+    Pybind11Exporter().export(root.top, sys.argv[2], soc_name="soc", split_by_hierarchy=True)
+    extra = {}
+print(json.dumps({"export_s": time.perf_counter() - t, "compile_s": compile_s,
+                  "maxrss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                  "export_extra_maxrss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - compile_peak_rss,
+                  **extra}))
 """
 
 
@@ -117,20 +148,73 @@ def _du(path: Path) -> int:
     return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
 
+def _section_bytes(data: bytes, name: str) -> int:
+    """Measure an explicitly delimited generated source region."""
+    _, begin, body = data.partition(f"// BEGIN {name}\n".encode())
+    body, end, _ = body.partition(f"// END {name}".encode())
+    if not begin or not end:
+        raise ValueError(f"missing generated source boundary: {name}")
+    return len(body)
+
+
+def _source_sizes(gen: Path) -> dict[str, int]:
+    """Separate shared native types from still-instance-specific output.
+
+    Count both root/package copies of runtime, stub and schema files because
+    gen_bytes measures all files actually emitted. Chunk files contain only
+    register/field bindings; the main binding owns the parent containers.
+    """
+    descriptor = (gen / "soc_descriptors.hpp").read_bytes()
+    binding = (gen / "soc_bindings.cpp").read_bytes()
+    register_bytes = _section_bytes(descriptor, "REGISTER TYPES") + sum(
+        path.stat().st_size for path in gen.glob("soc_bindings_*.cpp")
+    )
+    parent_bytes = (
+        _section_bytes(descriptor, "FORWARD DECLARATIONS")
+        + _section_bytes(descriptor, "INSTANCE CONTAINERS")
+        + _section_bytes(binding, "INSTANCE BINDINGS")
+    )
+    runtime_bytes = sum(path.stat().st_size for path in gen.rglob("__init__.py"))
+    stub_bytes = sum(path.stat().st_size for path in gen.rglob("*.pyi"))
+    schema_bytes = sum(path.stat().st_size for path in gen.rglob("schema.json"))
+    return {
+        "register_type_count": descriptor.count(b": public RegisterBase {"),
+        "field_type_count": descriptor.count(b": public FieldBase {"),
+        "register_type_codegen_bytes": register_bytes,
+        "parent_codegen_bytes": parent_bytes,
+        "runtime_bytes": runtime_bytes,
+        "stub_bytes": stub_bytes,
+        "schema_bytes": schema_bytes,
+        "support_bytes": _du(gen) - register_bytes - parent_bytes - runtime_bytes - stub_bytes - schema_bytes,
+    }
+
+
 def _build(gen: Path) -> dict:
     import pybind11
 
     env = {**os.environ, "pybind11_DIR": pybind11.get_cmake_dir()}
     build = gen / "build"
     subprocess.run(
-        ["cmake", "-S", str(gen), "-B", str(build), f"-DPython_EXECUTABLE={sys.executable}",
-         "-DCMAKE_BUILD_TYPE=Release"],
-        check=True, capture_output=True, env=env,
+        [
+            "cmake",
+            "-S",
+            str(gen),
+            "-B",
+            str(build),
+            f"-DPython_EXECUTABLE={sys.executable}",
+            "-DCMAKE_BUILD_TYPE=Release",
+        ],
+        check=True,
+        capture_output=True,
+        env=env,
     )
     # Fresh helper process so ru_maxrss(children) is this build's peak, not a running max.
     out = subprocess.run(
         [sys.executable, "-c", _BUILD_HELPER, "cmake", "--build", str(build), "-j", str(os.cpu_count())],
-        check=True, capture_output=True, text=True, env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
     ).stdout
     h = json.loads(out.strip().splitlines()[-1])
     if h["rc"]:
@@ -176,6 +260,41 @@ def _runtime(gen: Path, expr: str, mode: str) -> dict:
     return json.loads(out.strip().splitlines()[-1])
 
 
+_DATA_CHILD = r"""
+import json, os, subprocess, sys, time
+sys.path.insert(0, sys.argv[3])
+t = time.perf_counter()
+from peakrdl_pybind11.datadriven import create, load_database
+from peakrdl_pybind11.masters import MockMaster
+package_import = time.perf_counter() - t
+t = time.perf_counter(); db = load_database(sys.argv[1]); load_s = time.perf_counter() - t
+t = time.perf_counter(); s = create(db, master=MockMaster()); create_s = time.perf_counter() - t
+t = time.perf_counter(); reg = eval(sys.argv[2]); first_access = time.perf_counter() - t
+exec("def read_access(): return " + sys.argv[2] + ".read()")
+exec("def write_access(): " + sys.argv[2] + ".write(0x12345678)")
+N = 100000
+def best(fn):
+    values = []
+    for _ in range(3):
+        t = time.perf_counter()
+        for _ in range(N): fn()
+        values.append((time.perf_counter() - t) / N)
+    return min(values) * 1e6
+read_us, write_us = best(read_access), best(write_access)
+rss = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) * 1024
+print(json.dumps({"import_s": package_import + load_s, "package_import_s": package_import,
+                  "load_s": load_s, "create_s": create_s, "first_access_s": first_access,
+                  "rss_bytes": rss, "read_us": read_us, "write_us": write_us}))
+"""
+
+
+def _runtime_data(gen: Path, expr: str) -> dict:
+    cmd = [sys.executable, "-c", _DATA_CHILD, str(gen), expr, str(REPO / "src")]
+    subprocess.run(cmd, check=True, capture_output=True)
+    out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+    return json.loads(out.strip().splitlines()[-1])
+
+
 def _data_driven_baseline(shape: str, n: int) -> dict:
     """Lower-bound floor: bare dict lookup + Python callback, no tree traversal or field decode.
 
@@ -207,7 +326,7 @@ def _data_driven_baseline(shape: str, n: int) -> dict:
     return {"dd_build_s": build_s, "dd_read_us": rd * 1e6, "dd_write_us": wr * 1e6}
 
 
-def measure(shape: str, n: int, build: bool, mode: str) -> dict:
+def measure(shape: str, n: int, build: bool, mode: str, backend: str = "native") -> dict:
     work = Path(tempfile.mkdtemp(prefix=f"scaling_{shape}_{n}_"))
     try:
         rdl, expr = make_rdl(shape, n)
@@ -215,21 +334,41 @@ def measure(shape: str, n: int, build: bool, mode: str) -> dict:
         gen = work / "gen"
         e = json.loads(
             subprocess.run(
-                [sys.executable, "-c", _EXPORT_CHILD, str(work / "top.rdl"), str(gen), str(REPO / "src")],
-                check=True, capture_output=True, text=True,
-            ).stdout.strip().splitlines()[-1]
+                [
+                    sys.executable,
+                    "-c",
+                    _EXPORT_CHILD,
+                    str(work / "top.rdl"),
+                    str(gen),
+                    str(REPO / "src"),
+                    backend,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            .stdout.strip()
+            .splitlines()[-1]
         )
         res: dict = {
             "shape": shape,
             "n": n,
+            "backend": backend,
             "export_s": e["export_s"],
             "gen_bytes": _du(gen),
             "export_peak_rss": _to_bytes(e["maxrss"]),
+            "compile_s": e["compile_s"],
+            "export_extra_peak_rss": _to_bytes(e["export_extra_maxrss"]),
         }
-        if build:
-            res.update(_build(gen))
-            res.update(_runtime(gen, expr, mode))
-        res.update(_data_driven_baseline(shape, n))
+        if backend == "data":
+            res.update({key: e[key] for key in ("register_count", "type_count", "table_bytes")})
+            res.update(_runtime_data(gen, expr))
+        else:
+            res.update(_source_sizes(gen))
+            if build:
+                res.update(_build(gen))
+                res.update(_runtime(gen, expr, mode))
+            res.update(_data_driven_baseline(shape, n))
         return res
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -248,48 +387,81 @@ def check(results: list[dict], baseline: list[dict] | None, args: argparse.Names
             lo, hi = have[0], have[-1]
             if hi[k] > args.latency_ratio * lo[k]:
                 fails.append(f"{shape}: {k} {lo[k]:.2f} -> {hi[k]:.2f} us (> {args.latency_ratio}x)")
-        for k in FLAT_METRICS.get(shape, ()):
+        for k in () if args.backend == "data" else FLAT_METRICS.get(shape, ()):
             have = [r for r in rows if k in r]
             if len(have) < 2:
                 continue
             lo, hi = have[0], have[-1]
             if hi[k] > args.flat_ratio * lo[k]:
-                fails.append(f"{shape}: {k} grew {lo[k]} -> {hi[k]} (> {args.flat_ratio}x) with instance count")
+                fails.append(
+                    f"{shape}: {k} grew {lo[k]} -> {hi[k]} (> {args.flat_ratio}x) with instance count"
+                )
     for r in results:
         if r.get("n", 0) >= 1_000_000:
             if r.get("create_s", 0) > args.max_create_s:
                 fails.append(f"{r['shape']} n={r['n']}: create_s {r['create_s']:.2f} > {args.max_create_s}")
             if r.get("rss_bytes", 0) > args.max_rss_gb * 2**30:
-                fails.append(f"{r['shape']} n={r['n']}: rss {r['rss_bytes'] / 2**30:.2f} GB > {args.max_rss_gb}")
-    # Expected-fail until per-type codegen lands: flat generated size must not grow with
-    # instance count of one type. When it starts passing, flip this to a hard gate.
-    flat = sorted((r for r in results if r["shape"] == "flat"), key=lambda r: r["n"])
+                fails.append(
+                    f"{r['shape']} n={r['n']}: rss {r['rss_bytes'] / 2**30:.2f} GB > {args.max_rss_gb}"
+                )
+        if r.get("backend") == "data":
+            for key, limit in (
+                ("export_s", 60.0),
+                ("import_s", 2.0),
+                ("read_us", 3.0),
+                ("write_us", 3.0),
+                ("gen_bytes", 50_000_000),
+            ):
+                if r[key] > limit:
+                    fails.append(f"{r['shape']} n={r['n']}: {key} {r[key]:.3g} > {limit}")
+    # Register-type codegen is a hard gate above. Total flat output still
+    # grows with parent classes and per-path runtime/stub/schema data.
+    flat = sorted(
+        (r for r in results if r["shape"] == "flat" and r.get("backend") != "data"), key=lambda r: r["n"]
+    )
     if len(flat) >= 2:
         grew = flat[-1]["gen_bytes"] > args.flat_ratio * flat[0]["gen_bytes"]
         if grew:
-            print(f"XFAIL: flat gen_bytes {flat[0]['gen_bytes']} -> {flat[-1]['gen_bytes']} (known; fixed by per-type codegen)")
+            print(
+                f"XFAIL: flat total gen_bytes {flat[0]['gen_bytes']} -> {flat[-1]['gen_bytes']} "
+                "(remaining: regfile/addrmap classes, per-path metadata/schema; see source byte breakdown)"
+            )
         else:
-            fails.append("XPASS: flat gen_bytes no longer grows with instances; make this a hard gate")
+            fails.append("XPASS: flat total gen_bytes is now flat; promote the total-size gate")
     if baseline:
-        base = {(r["shape"], r["n"]): r for r in baseline}
+        base = {(r.get("backend", "native"), r["shape"], r["n"]): r for r in baseline}
         for r in results:
-            b = base.get((r["shape"], r["n"]))
+            b = base.get((r.get("backend", "native"), r["shape"], r["n"]))
             for k in REGRESS_METRICS:
                 if b and k in b and k in r and r[k] > args.regress_ratio * max(b[k], 1e-3):
-                    fails.append(f"{r['shape']} n={r['n']}: {k} {b[k]:.3g} -> {r[k]:.3g} (> {args.regress_ratio}x baseline)")
+                    fails.append(
+                        f"{r['shape']} n={r['n']}: {k} {b[k]:.3g} -> {r[k]:.3g} (> {args.regress_ratio}x baseline)"
+                    )
     return fails
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument(
+        "--backend",
+        choices=("native", "data"),
+        default="native",
+        help="data exports a compact database and measures build-free Python-master runtime",
+    )
     ap.add_argument("--shapes", nargs="+", choices=SHAPES, default=list(SHAPES))
     ap.add_argument("--sizes", type=int, nargs="+", default=[1024, 16384])
     ap.add_argument("--build", action="store_true", help="also compile and measure runtime (slow for flat)")
-    ap.add_argument("--build-max-flat", type=int, default=1024,
-                    help="skip --build for flat shape above this N (build cost is O(instances))")
+    ap.add_argument(
+        "--build-max-flat",
+        type=int,
+        default=1024,
+        help="skip --build for flat shape above this N (parent classes still scale with instances)",
+    )
     ap.add_argument("--master", choices=("native", "python"), default="native")
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--check", type=Path, nargs="?", const=Path(), help="gate on ratios; optional baseline JSON")
+    ap.add_argument(
+        "--check", type=Path, nargs="?", const=Path(), help="gate on ratios; optional baseline JSON"
+    )
     ap.add_argument("--latency-ratio", type=float, default=1.2)
     ap.add_argument("--flat-ratio", type=float, default=1.5)
     ap.add_argument("--regress-ratio", type=float, default=1.5)
@@ -303,7 +475,7 @@ def main() -> int:
             if shape == "replicated" and n < REGS_PER_BLOCK * N_TYPES:
                 continue
             do_build = args.build and not (shape == "flat" and n > args.build_max_flat)
-            r = measure(shape, n, do_build, args.master)
+            r = measure(shape, n, do_build, args.master, args.backend)
             results.append(r)
             print(json.dumps(r), flush=True)
     if args.out:
