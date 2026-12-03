@@ -196,7 +196,7 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
     string_ids: dict[str, int] = {}
     metadata: list[dict] = []
     structural: dict[tuple, int] = {}
-    shared: dict[tuple, int] = {}
+    shared: dict[tuple | str, int] = {}
 
     def intern(text: str) -> int:
         if text not in string_ids:
@@ -205,6 +205,11 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
         return string_ids[text]
 
     def visit(node: Node) -> int:
+        identity = node.get_global_type_name()
+        if identity is not None:
+            cached = shared.get(identity)
+            if cached is not None:
+                return cached
         kind, size, width, lsb, accesswidth, access, on_read, on_write = CONTAINER, 0, 0, 0, 0, 0, 0, 0
         extra: dict = {"description": node.get_property("desc")}
         if isinstance(node, FieldNode):
@@ -230,13 +235,11 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
             raise TypeError(f"Unsupported database node: {type(node).__name__}")
         meta_key = json.dumps(extra, sort_keys=True, separators=(",", ":"))
         attributes = kind, size, width, lsb, accesswidth, access, on_read, on_write
-        # Elaboration deep-copies children even for repeated type instances.
-        # The compiler's normalized type identity avoids re-walking those copies.
-        # Imported trees without definition/name information use child identity.
-        identity = node.get_global_type_name()
-        if identity is None:
-            identity = id(node.inst.children)
-        shared_key = (identity, attributes, meta_key)
+        # Hit normalized compiler types before property/size inspection. Besides
+        # avoiding duplicate work, this avoids allocating temporary Node overlays
+        # for every copied container's size on very large elaborated trees.
+        # Imported trees without type identities still use structural dedup.
+        shared_key = identity if identity is not None else (id(node.inst.children), attributes, meta_key)
         if shared_key in shared:
             return shared[shared_key]
         child_specs = []
