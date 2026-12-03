@@ -16,34 +16,30 @@ def parse_auto_threshold(value: str) -> int:
     return threshold
 
 
-def _scan(top: AddressableNode, limit: int) -> tuple[int, bool]:
-    """Return (distinct register paths saturating at limit + 1, design contains a ``mem``).
+def _scan(top: AddressableNode, limit: int) -> int:
+    """Count distinct register paths, saturating at limit + 1.
 
     Native codegen emits array entries once, so array dimensions do not multiply
     the count; this mirrors what the native build actually pays for. Repeated named
     component types share their subtree result; the traversal never unrolls arrays.
     """
-    from systemrdl.node import AddressableNode, MemNode, RegNode
+    from systemrdl.node import AddressableNode, RegNode
 
-    cache: dict[str, tuple[int, bool]] = {}
+    cache: dict[str, int] = {}
 
-    def scan(node: AddressableNode) -> tuple[int, bool]:
+    def scan(node: AddressableNode) -> int:
         if isinstance(node, RegNode):
-            return 1, False
-        if isinstance(node, MemNode):
-            return 0, True
+            return 1
         identity = node.get_global_type_name()
         hit = cache.get(identity) if identity is not None else None
         if hit is None:
-            total, has_mem = 0, False
+            total = 0
             for child in node.children(unroll=False):
                 if isinstance(child, AddressableNode):
-                    n, m = scan(child)
-                    total += n
-                    has_mem = has_mem or m
-                    if total > limit and has_mem:
+                    total += scan(child)
+                    if total > limit:
                         break
-            hit = (min(total, limit + 1), has_mem)
+            hit = min(total, limit + 1)
             if identity is not None:
                 cache[identity] = hit
         return hit
@@ -52,11 +48,5 @@ def _scan(top: AddressableNode, limit: int) -> tuple[int, bool]:
 
 
 def select_backend(top: AddressableNode, threshold: int = 5000) -> str:
-    """Pick ``data`` only for large designs that use nothing the data backend lacks.
-
-    The data backend has no memory-window I/O, so any design containing a ``mem``
-    stays native regardless of size. Selection depends only on the design (never
-    on the export host's PATH), so output is reproducible across machines.
-    """
-    count, has_mem = _scan(top, threshold)
-    return "data" if count > threshold and not has_mem else "native"
+    """Select by distinct register-path count, independently of memories or host PATH."""
+    return "data" if _scan(top, threshold) > threshold else "native"

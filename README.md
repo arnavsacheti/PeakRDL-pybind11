@@ -114,8 +114,8 @@ peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --ge
 
 #### CLI options
 
-- `--backend auto|native|data` — default: `auto`. Uses the build-free data backend when distinct register paths exceed 5,000 (array elements are not counted: native code emits them once) and the design contains no `mem`; the data backend lacks memory-window I/O, array slicing and the richer generated runtime. Otherwise generates native C++ bindings. The choice depends only on the design, never on the host's `PATH`, and is printed to stderr. Explicit `native`/`data` bypass selection; the Python `Pybind11Exporter` API remains native.
-- `--auto-threshold COUNT` — configure the register-path cutoff for `auto`; `0` selects data for any mem-free map with registers. Counting does not expand arrays.
+- `--backend auto|native|data` — default: `auto`. Uses the build-free data backend when distinct register paths exceed 5,000 (array elements are not counted: native code emits them once), including designs with memory windows. Otherwise generates native C++ bindings. The data backend supports memory index/slice I/O but not hierarchy-array slicing or the richer generated runtime. The choice depends only on the design, never on the host's `PATH`, and is printed to stderr. Explicit `native`/`data` bypass selection; the Python `Pybind11Exporter` API remains native.
+- `--auto-threshold COUNT` — configure the register-path cutoff for `auto`; `0` selects data for any map with registers. Counting does not expand arrays or memory words.
 - `--soc-name` — name of the generated SoC module (default: derived from input file)
 - `--top` — top-level address map node to export (default: top-level node)
 - `--gen-pyi` — generate `.pyi` stub files for type hints (enabled by default)
@@ -133,6 +133,17 @@ from peakrdl_pybind11.masters import OpenOCDMaster
 soc = load("output_dir", master=OpenOCDMaster())
 values = soc.snapshot()  # policy-checked batched reads, in address order
 ```
+
+Data-backend memory windows support `soc.ram[i]`, NumPy slices such as
+`soc.ram[0:4096]`, scalar/vector slice assignment, and `ram.read(start, count)` /
+`ram.write(values, start)`. Transfers use bounded `read_many`/`write_many` batches;
+word geometry and software read/write permissions come from the database.
+`soc.walk()` includes memory windows without reading their contents, and
+`soc.find(address)` returns the containing register or memory window.
+`soc.snapshot()` never dumps untyped memory contents unless `include_mem=True`
+is requested; declared registers inside a memory remain included.
+Signoff reports account for each memory window as explicitly unchecked, with a
+reason; they do not claim a full-memory reset or data-pattern test was performed.
 
 OpenOCD batches use one Tcl RPC with contiguous bursts; SSH batches stream one
 remote shell script per batch (`devmem` still runs once per register).
