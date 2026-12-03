@@ -114,6 +114,8 @@ peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --ge
 
 #### CLI options
 
+- `--backend auto|native|data` — default: `auto`. Uses the build-free data backend when register instance paths exceed 5,000 (including all array elements), or CMake/a C++ compiler is not found on `PATH` (`CXX` is honoured). Otherwise generates native C++ bindings. Explicit `native`/`data` bypass selection; the Python `Pybind11Exporter` API remains native.
+- `--auto-threshold COUNT` — configure the instance-count cutoff for `auto`; `0` selects data for any nonempty register map. Counting does not expand arrays.
 - `--soc-name` — name of the generated SoC module (default: derived from input file)
 - `--top` — top-level address map node to export (default: top-level node)
 - `--gen-pyi` — generate `.pyi` stub files for type hints (enabled by default)
@@ -121,6 +123,22 @@ peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --ge
 - `--split-by-hierarchy` — split bindings by addrmap/regfile hierarchy instead of by register count. Keeps related registers together; recommended for designs with clear hierarchical structure.
 
 For large register maps, compilation can be slow. PeakRDL-pybind11 emits CMake projects that compile split files in parallel and uses `-O1` even for debug builds to reduce template-heavy build times — see [`COMPILATION_OPTIMIZATIONS.md`](COMPILATION_OPTIMIZATIONS.md) for the full breakdown.
+
+The data backend writes only `registers.npz`; no per-chip compile is needed:
+
+```python
+from peakrdl_pybind11.datadriven import load
+from peakrdl_pybind11.masters import OpenOCDMaster
+
+soc = load("output_dir", master=OpenOCDMaster())
+values = soc.snapshot()  # policy-checked batched reads, in address order
+```
+
+OpenOCD batches use one Tcl RPC with contiguous bursts; SSH batches stream one
+remote shell script per batch (`devmem` still runs once per register).
+Callback masters accept batch callbacks to avoid per-register dispatch.
+Transport semantics and round-trip counts are tested with fake transports;
+hardware latency/throughput verification is outside CI.
 
 ### Python API
 

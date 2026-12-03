@@ -17,6 +17,7 @@ else:
         ExporterSubcommandPlugin = object  # type: ignore[misc]
 
 from . import cli as _cli
+from .cli._backend import parse_auto_threshold, select_backend
 from .exporter import _KNOWN_UDPS, Pybind11Exporter
 
 
@@ -62,9 +63,16 @@ class Exporter(ExporterSubcommandPlugin):
         """Add exporter-specific arguments to the command line"""
         arg_group.add_argument(
             "--backend",
-            choices=("native", "data"),
-            default="native",
-            help="native generates C++; data writes a build-free registers.npz database",
+            choices=("auto", "native", "data"),
+            default="auto",
+            help="auto selects data for large maps or missing build tools; native generates C++; data writes registers.npz",
+        )
+        arg_group.add_argument(
+            "--auto-threshold",
+            type=parse_auto_threshold,
+            default=5000,
+            metavar="COUNT",
+            help="Use data in auto mode when register instance paths exceed COUNT (default: 5000)",
         )
         arg_group.add_argument(
             "--soc-name",
@@ -157,7 +165,10 @@ class Exporter(ExporterSubcommandPlugin):
         if _cli.try_handle(options):
             return
 
-        if getattr(options, "backend", "native") == "data":
+        backend = getattr(options, "backend", "auto")
+        if backend == "auto":
+            backend = select_backend(top_node, getattr(options, "auto_threshold", 5000))
+        if backend == "data":
             from .datadriven import export_datadriven
 
             export_datadriven(top_node, options.output)

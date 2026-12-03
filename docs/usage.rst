@@ -11,8 +11,9 @@ that takes named field values and is the form most user code should reach for.
 CLI
 ---
 
-The exporter ships as a ``peakrdl`` subcommand. Run it on a SystemRDL source
-tree to produce a buildable Python module:
+The exporter ships as a ``peakrdl`` subcommand. Its default ``auto`` backend
+selects a native Python module for small designs with build tools, or a
+build-free register database for large designs:
 
 .. code-block:: bash
 
@@ -22,6 +23,31 @@ Build-time options
 ^^^^^^^^^^^^^^^^^^
 
 These flags shape the generated module before you ever ``pip install`` it.
+
+``--backend auto|native|data``
+   Defaults to ``auto``: select ``data`` when the number of register instance
+   paths (including array elements) exceeds 5,000, or when CMake or a C++
+   compiler is not found on ``PATH``. ``CXX`` overrides compiler detection.
+   Otherwise select ``native``. Explicit ``native`` or ``data`` always wins.
+   The Python ``Pybind11Exporter`` API continues to generate native modules.
+
+``--auto-threshold COUNT``
+   Nonnegative register-instance cutoff for ``auto`` (default ``5000``).
+   The cutoff is strict: exactly ``COUNT`` instances can remain native.
+   Arrays are counted by multiplying dimensions, never expanded for selection.
+
+The ``data`` backend produces only ``registers.npz``. Load it without a C++
+toolchain or chip-specific build:
+
+.. code-block:: python
+
+   from peakrdl_pybind11.datadriven import load
+   from peakrdl_pybind11.masters import OpenOCDMaster
+
+   soc = load("output_dir", master=OpenOCDMaster())
+   values = soc.read_many([0x1000, 0x1004])
+
+Native-generation options below do not apply to the data backend.
 
 ``--soc-name``
    Name of the generated SoC module. Defaults to a name derived from the input
@@ -140,6 +166,36 @@ construction:
    # Or attach later, optionally per-region:
    soc = MySoC.create()
    soc.attach_master(MockMaster(), where="peripherals.*")
+
+For multi-die systems, compose local routers through translated address windows:
+
+.. code-block:: python
+
+   from peakrdl_pybind11.runtime.routing import Router
+
+   die0 = Router(jtag0)
+   die1 = Router(jtag1)
+   router = Router()
+   router.attach_window(die0, base=0x0, size=0x10000)
+   router.attach_window(die1, base=0x1_0000_0000, size=0x10000)
+   # System 0x1_0000_0010 reaches die1's local address 0x10.
+   soc = load("output_dir", master=router)
+
+Address-range dispatch uses a lazily compiled interval index, O(log R) per
+access for R resolved regions, retaining most-specific/first-attached precedence.
+Globs and predicates are resolved once when attached. Batched reads and writes
+issue one batch per selected master and reads are returned in input order.
+Ordering is preserved within a master; use separate calls for ordering barriers
+between independent masters.
+
+OpenOCD batches use one Tcl RPC, coalescing adjacent equal-width aligned accesses
+into ``read_memory``/``write_memory`` bursts without sorting or deduplication.
+SSH batches use one SSH invocation, streaming an ordered, stop-on-error shell
+script through stdin; ``devmem`` has no burst interface and still runs once
+per register. ``CallbackMaster`` accepts ``read_many_callback`` and
+``write_many_callback`` for transports that expose their own batching.
+Empty batches perform no I/O. CI uses fake transports to verify semantics and
+round-trip counts; hardware transport latency and throughput are outside CI.
 
 Read a register
 ^^^^^^^^^^^^^^^
