@@ -28,10 +28,10 @@ Nodes are *descriptors*, not values. They produce values by reading. Values prod
 There are exactly **four primitive operations**:
 
 ```python
-reg.read()              # → RegisterValue   (1 bus read)
-reg.write(value)        # raw write         (1 bus write, no read)
-reg.modify(**fields)    # RMW               (1 read + 1 write)
-reg.poke(value)         # explicit "I know what I'm doing", same as .write()
+reg.read()  # → RegisterValue   (1 bus read)
+reg.write(value)  # raw write         (1 bus write, no read)
+reg.modify(**fields)  # RMW               (1 read + 1 write)
+reg.poke(value)  # explicit "I know what I'm doing", same as .write()
 ```
 
 `field.read()` reads the parent register and slices. `field.write(v)` is shorthand for `reg.modify(field=v)` — one read, one write. The names are chosen so the bus cost is the obvious reading.
@@ -65,7 +65,7 @@ from peakrdl_pybind11.masters import OpenOCDMaster
 soc = MyChip.create(master=OpenOCDMaster())
 print(soc.uart.control)
 soc.uart.control.modify(enable=1, baudrate=BaudRate.BAUD_115200)
-soc.uart.data.write(ord('A'))
+soc.uart.data.write(ord("A"))
 soc.uart.interrupts.tx_done.wait(timeout=1.0)
 soc.uart.interrupts.tx_done.clear()
 ```
@@ -75,9 +75,9 @@ soc.uart.interrupts.tx_done.clear()
 ```python
 def test_uart_loopback(soc):
     with soc.uart.control as r:
-        r.enable    = 1
-        r.loopback  = 1
-        r.baudrate  = BaudRate.BAUD_115200
+        r.enable = 1
+        r.loopback = 1
+        r.baudrate = BaudRate.BAUD_115200
 
     soc.uart.data.write(0xA5)
     soc.uart.status.rx_ready.wait_for(True, timeout=0.1)
@@ -118,13 +118,16 @@ peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --ge
 - `--auto-threshold COUNT` — configure the register-path cutoff for `auto`; `0` selects data for any map with registers. Counting does not expand arrays or memory words.
 - `--soc-name` — name of the generated SoC module (default: derived from input file)
 - `--top` — top-level address map node to export (default: top-level node)
-- `--gen-pyi` — generate `.pyi` stub files for type hints (enabled by default)
-- `--split-bindings COUNT` — split bindings into multiple files for parallel compilation when register count exceeds COUNT. Default: 100. Set to 0 to disable. Ignored when `--split-by-hierarchy` is used.
-- `--split-by-hierarchy` — split bindings by addrmap/regfile hierarchy instead of by register count. Keeps related registers together; recommended for designs with clear hierarchical structure.
+- `--output-profile full|compact|minimal` — native output selection. `full` preserves stubs, schema, alias/interrupt metadata and root mirrors; `compact` omits schema/root mirrors; `minimal` omits all optional artifacts. CLI flags override `[pybind11]` settings in `peakrdl.toml`.
+- `--gen-pyi` / `--no-gen-pyi`, `--gen-schema` / `--no-gen-schema`, `--gen-interrupts` / `--no-gen-interrupts`, `--gen-aliases` / `--no-gen-aliases`, `--root-mirror` / `--no-root-mirror` — override individual native profile defaults.
+- `--split-bindings COUNT` — split bindings into multiple files when the number of distinct structural register types exceeds COUNT. Default: 100. Set to 0 to disable. Ignored when `--split-by-hierarchy` is used.
+- `--split-by-hierarchy` — group each register type with its first addrmap/regfile instance for parallel compilation.
 
 For large register maps, compilation can be slow. PeakRDL-pybind11 emits CMake projects that compile split files in parallel and uses `-O1` even for debug builds to reduce template-heavy build times — see [`COMPILATION_OPTIMIZATIONS.md`](COMPILATION_OPTIMIZATIONS.md) for the full breakdown.
 
-The data backend writes only `registers.npz`; no per-chip compile is needed:
+Native output profiles and their artifact overrides are ignored when explicit or automatic backend selection chooses `data`; that backend always emits the same `registers.npz` database.
+
+The data backend needs no per-chip compile:
 
 ```python
 from peakrdl_pybind11.datadriven import load
@@ -192,8 +195,8 @@ soc.uart.interrupts.tx_done.clear()
 
 # Stage many writes with the secondary context-manager form
 with soc.uart.control as r:
-    r.enable    = 1
-    r.baudrate  = BaudRate.BAUD_115200
+    r.enable = 1
+    r.baudrate = BaudRate.BAUD_115200
     if r.parity.read() == Parity.NONE:
         r.parity = Parity.EVEN
 # 1 read + 1 write hits the bus on exit
