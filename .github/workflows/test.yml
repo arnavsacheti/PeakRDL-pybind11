@@ -28,7 +28,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv sync --group test
+          uv sync --group test --group benchmark
 
       - name: Run tests
         if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
@@ -37,6 +37,12 @@ jobs:
       - name: Run tests with coverage
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         run: uv run pytest tests/ -v --cov=peakrdl_pybind11 --cov-report=xml --cov-report=term
+
+      - name: Run benchmark contract tests
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          uv run pytest benchmarks/test_scale_envelope.py benchmarks/test_output_profiles.py \
+            -m "not stress" -v
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4

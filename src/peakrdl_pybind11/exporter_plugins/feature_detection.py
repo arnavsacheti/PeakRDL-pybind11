@@ -36,7 +36,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from systemrdl.node import (
     AddressableNode,
@@ -381,20 +381,10 @@ def _to_jsonable(value: Any) -> Any:
 
 def _udp_dict(node: Node) -> dict[str, Any]:
     """Dump every UDP attached to ``node`` as JSON-friendly values."""
-    udps: dict[str, Any] = {}
-    # The systemrdl public API exposes user-defined properties via the
-    # node's ``list_properties(only_udp=True)``; fall back gracefully for
-    # older versions.
-    list_props = getattr(node, "list_properties", None)
-    if not callable(list_props):
-        return udps
-    try:
-        names = cast(Iterable[str], list_props(only_udp=True))
-    except TypeError:  # pragma: no cover - older systemrdl versions
-        names = ()
-    for name in names:
-        udps[name] = _safe_property(node, name)
-    return udps
+    return {
+        name: _safe_property(node, name)
+        for name in node.list_properties(include_native=False, include_udp=True)
+    }
 
 
 def _field_to_dict(field_node: FieldNode) -> dict[str, Any]:
@@ -694,35 +684,46 @@ class FeatureDetectionPlugin:
 
     def post_export(self, ctx: PluginContext) -> None:
         top = ctx.top_node
-        # The exporter writes the runtime + stubs into both
-        # ``output_dir/`` and ``output_dir/<soc_name>/``; we mirror that
-        # so consumers (and the E2E ls check) can find these files at
-        # the package root.
-        targets = _output_targets(ctx.output_dir, ctx.soc_name)
+        from peakrdl_pybind11.output_config import OutputConfig
+
+        output_config = ctx.options.get("output_config")
+        if output_config is None:
+            output_config = OutputConfig.full()
+        targets = _output_targets(
+            ctx.output_dir,
+            ctx.soc_name,
+            root_mirror=output_config.root_mirror,
+        )
 
         pattern = ctx.options.get("interrupt_pattern")
-        groups = detect_interrupt_groups(top, pattern)
-        aliases = detect_aliases(top)
-        schema = build_schema(top)
+        # These tree walks are intentionally lazy: large designs should not
+        # pay for artifacts their selected output profile disabled.
+        groups = detect_interrupt_groups(top, pattern) if output_config.gen_interrupts else []
+        aliases = detect_aliases(top) if output_config.gen_aliases else {}
+        schema = build_schema(top) if output_config.gen_schema else None
 
         for target in targets:
             target.mkdir(parents=True, exist_ok=True)
-            _write_interrupts(target / "interrupts_detected.py", groups)
-            _write_aliases(target / "aliases.py", aliases)
-            _write_schema(target / "schema.json", schema)
+            if output_config.gen_interrupts:
+                _write_interrupts(target / "interrupts_detected.py", groups)
+            if output_config.gen_aliases:
+                _write_aliases(target / "aliases.py", aliases)
+            if schema is not None:
+                _write_schema(target / "schema.json", schema)
 
-        # Stubs enrichment: rewrite both copies of ``__init__.pyi``.
-        try:
-            regs = ctx.nodes["regs"]
-        except (KeyError, TypeError):
-            regs = []
-        if regs:
-            for stubs_dir in targets:
-                enrich_stubs(
-                    stubs_dir / "__init__.pyi",
-                    regs,
-                    pybind_name_for=ctx.exporter._pybind_name_from_node,  # type: ignore[arg-type]
-                )
+        # Enrich only stubs that the main exporter actually generated.
+        if output_config.gen_pyi:
+            try:
+                regs = ctx.nodes["regs"]
+            except (KeyError, TypeError):
+                regs = []
+            if regs:
+                for stubs_dir in targets:
+                    enrich_stubs(
+                        stubs_dir / "__init__.pyi",
+                        regs,
+                        pybind_name_for=ctx.exporter._pybind_name_from_node,  # type: ignore[arg-type]
+                    )
 
         LOGGER.info(
             "feature_detection: %d interrupt group(s), %d alias(es), schema written to %s",
@@ -732,8 +733,11 @@ class FeatureDetectionPlugin:
         )
 
 
-def _output_targets(output_dir: Path, soc_name: str) -> list[Path]:
-    return [output_dir, output_dir / soc_name]
+def _output_targets(output_dir: Path, soc_name: str, *, root_mirror: bool = True) -> list[Path]:
+    targets = [output_dir / soc_name]
+    if root_mirror:
+        targets.insert(0, output_dir)
+    return targets
 
 
 def register(_module: Any) -> FeatureDetectionPlugin:
