@@ -86,6 +86,27 @@ def _source_git_revision(sources: dict[str, str]) -> str | None:
     return None
 
 
+def _require_explained(
+    statuses: np.ndarray,
+    expected_count: int,
+    reason: str,
+    reasons: dict[int, str],
+    *,
+    missing: str,
+    invalid: str,
+    unexplained: str,
+) -> None:
+    """Statuses must cover ``expected_count`` items, be final, and explain every non-pass."""
+    if len(statuses) != expected_count or np.any(statuses == PENDING):
+        raise AccountingError(missing)
+    if np.any(statuses > FAILED):
+        raise AccountingError(invalid)
+    needs_reason = np.isin(statuses, (SKIPPED, UNCHECKED, FAILED))
+    if np.any(needs_reason) and not reason:
+        if any(int(j) not in reasons for j in np.flatnonzero(needs_reason)):
+            raise AccountingError(unexplained)
+
+
 class SignoffResult:
     def __init__(self, adapter: SignoffAdapter, groups: list[GroupResult], config: dict[str, object]) -> None:
         self.adapter, self.groups, self.config = adapter, groups, config
@@ -112,6 +133,7 @@ class SignoffResult:
         self.assert_accounting()
 
     def assert_accounting(self) -> dict[str, Coverage]:
+        """Fail unless every register, field and memory window has exactly one explained status."""
         expected_registers, expected_fields = database_totals(self.adapter.database)
         register_counts, field_counts = np.zeros(5, dtype=np.int64), np.zeros(5, dtype=np.int64)
         if len(self.groups) != len(self.adapter.groups):
@@ -128,24 +150,26 @@ class SignoffResult:
             register_counts += np.bincount(result.register_statuses, minlength=5)
             for i in range(len(spec.fields)):
                 for check in (result.reset[i], result.access[i]):
-                    if len(check.statuses) != len(indices) or np.any(check.statuses == PENDING):
-                        raise AccountingError("Missing or pending field checks remain")
-                    if np.any(check.statuses > FAILED):
-                        raise AccountingError("Invalid field result status")
-                    missing_reason = np.isin(check.statuses, (SKIPPED, UNCHECKED, FAILED))
-                    if np.any(missing_reason) and not check.reason:
-                        if any(int(j) not in check.reasons for j in np.flatnonzero(missing_reason)):
-                            raise AccountingError("A non-passed field check has no reason")
+                    _require_explained(
+                        check.statuses,
+                        len(indices),
+                        check.reason,
+                        check.reasons,
+                        missing="Missing or pending field checks remain",
+                        invalid="Invalid field result status",
+                        unexplained="A non-passed field check has no reason",
+                    )
                 field_counts += np.bincount(result.field_statuses(i), minlength=5)
         expected_memories = self.adapter.database.memory_count
-        if len(self.memories.statuses) != expected_memories or np.any(self.memories.statuses == PENDING):
-            raise AccountingError("Missing or pending memory results remain")
-        if np.any(self.memories.statuses > FAILED):
-            raise AccountingError("Invalid memory result status")
-        needs_reason = np.isin(self.memories.statuses, (SKIPPED, UNCHECKED, FAILED))
-        if np.any(needs_reason) and not self.memories.reason:
-            if any(int(i) not in self.memories.reasons for i in np.flatnonzero(needs_reason)):
-                raise AccountingError("A non-passed memory result has no reason")
+        _require_explained(
+            self.memories.statuses,
+            expected_memories,
+            self.memories.reason,
+            self.memories.reasons,
+            missing="Missing or pending memory results remain",
+            invalid="Invalid memory result status",
+            unexplained="A non-passed memory result has no reason",
+        )
         coverage = {
             "registers": _coverage(register_counts, expected_registers),
             "fields": _coverage(field_counts, expected_fields),

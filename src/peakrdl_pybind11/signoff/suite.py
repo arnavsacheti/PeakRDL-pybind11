@@ -125,89 +125,142 @@ def _transport_failure(result: GroupResult, error: Exception, operation: str) ->
     _fill(result, FAILED, f"{operation} raised {type(error).__name__}: {error}")
 
 
-def run(
-    database: RegisterDatabase | SignoffAdapter,
-    master: Master | None = None,
-    *,
-    config: RunConfig | None = None,
-) -> SignoffResult:
-    """Run derived checks. No reset command, hardware event, or implicit retry.
+_READ_PROVEN_EFFECTS = ("rclr", "rset")
+_WRITE_PROVEN_EFFECTS = ("woclr", "wzc", "wclr", "woset", "wzs", "wset")
+_WRITE_CLEARS = ("woclr", "wzc", "wclr")
 
-    The caller must reset/quiesce hardware beforehand. Every field receives one
-    final result containing separate reset/access evidence. Write-only and
-    unsensitized policies are honestly unchecked, never assumed to pass.
-    """
-    config = config or RunConfig()
-    if isinstance(database, SignoffAdapter):
-        if master is not None:
-            raise ValueError("Pass a master either to the adapter or run(), not both")
-        adapter = database
-    else:
-        if master is None:
-            raise ValueError("A master is required; use PolicySimulator(database) for simulation")
-        existing = getattr(master, "layout", None)
-        adapter = (
-            existing
-            if isinstance(existing, SignoffAdapter)
-            and existing.database is database
-            and existing.master is master
-            and existing.batch_size == config.batch_size
-            else SignoffAdapter(database, master, batch_size=config.batch_size)
-        )
-    results = [
-        GroupResult(
-            [Check(np.full(len(indices), PENDING, dtype=np.uint8)) for _ in spec.fields],
-            [Check(np.full(len(indices), PENDING, dtype=np.uint8)) for _ in spec.fields],
-            np.full(len(indices), PENDING, dtype=np.uint8),
-        )
-        for spec, indices in zip(adapter.groups, adapter.indices, strict=True)
+
+def _new_group_result(spec: GroupSpec, count: int) -> GroupResult:
+    def pending() -> np.ndarray:
+        return np.full(count, PENDING, dtype=np.uint8)
+
+    return GroupResult(
+        [Check(pending()) for _ in spec.fields],
+        [Check(pending()) for _ in spec.fields],
+        pending(),
+    )
+
+
+def _compare_access(
+    group: GroupSpec, result: GroupResult, observed: np.ndarray, reference: np.ndarray, phase: str
+) -> None:
+    for field, check in zip(group.fields, result.access, strict=True):
+        if field.access & READ:
+            _compare(check, _slice(observed, field), _slice(reference, field), phase)
+
+
+def _write_probe_blocker(group: GroupSpec, config: RunConfig) -> str | None:
+    """Why write probes must not run on this register, or ``None`` if they may."""
+    writes_allowed = not config.no_side_effects and (not config.hardware or config.allow_writes)
+    blockers = [
+        "user-defined write side effect" if f.on_write == "wuser" else "singlepulse hardware timing"
+        for f in group.fields
+        if f.access & WRITE and (f.on_write == "wuser" or f.singlepulse)
     ]
-    safe, destructive = [], []
-    for group_id, (group, result) in enumerate(zip(adapter.groups, results, strict=True)):
-        reason = _gated(group, config)
+    if config.hardware and any(f.access & WRITE and not f.access & READ for f in group.fields):
+        blockers.append("unobservable write-only sibling cannot be safely preserved")
+    if writes_allowed and not blockers:
+        return None
+    if config.no_side_effects:
+        return "no_side_effects forbids write probes"
+    if blockers:
+        return "; ".join(blockers)
+    return "hardware write probes require allow_writes"
+
+
+def _write_patterns(group: GroupSpec, initial: np.ndarray) -> tuple[np.ndarray, ...]:
+    """Payloads that flip every declared bit, hold reserved bits, and mix both."""
+    full_mask = (1 << (group.width * 8)) - 1
+    declared = sum(f.mask for f in group.fields)
+    reserved = initial & (full_mask ^ declared)
+    return (
+        initial ^ declared,
+        reserved,
+        reserved | declared,
+        reserved | (declared & (full_mask // 3)),
+    )
+
+
+class _Run:
+    """One signoff run: classify register groups, observe resets, probe access policy.
+
+    Order matters on real hardware: non-destructive registers are read before any
+    write, and registers with read side effects are processed last.
+    """
+
+    def __init__(self, adapter: SignoffAdapter, config: RunConfig) -> None:
+        self.adapter = adapter
+        self.config = config
+        self.results = [
+            _new_group_result(spec, len(indices))
+            for spec, indices in zip(adapter.groups, adapter.indices, strict=True)
+        ]
+        self.baselines: dict[int, np.ndarray] = {}
+
+    # -- classification ---------------------------------------------------------
+
+    def classify(self) -> tuple[list[int], list[int]]:
+        """Split groups into (safe, destructive); gated or unobservable ones are recorded as skipped/unchecked."""
+        safe: list[int] = []
+        destructive: list[int] = []
+        for group_id, (group, result) in enumerate(zip(self.adapter.groups, self.results, strict=True)):
+            verdict = self._classify_group(group, result)
+            if verdict == "safe":
+                safe.append(group_id)
+            elif verdict == "destructive":
+                destructive.append(group_id)
+        # Read-only registers first: no write may precede any reset observation.
+        safe.sort(key=lambda i: any(f.access & WRITE for f in self.adapter.groups[i].fields))
+        return safe, destructive
+
+    def _classify_group(self, group: GroupSpec, result: GroupResult) -> str | None:
+        reason = _gated(group, self.config)
         if reason:
             _fill(result, SKIPPED, reason)
-            continue
+            return None
         if not group.fields:
             _fill(result, UNCHECKED, "register has no fields")
-            continue
+            return None
         effects = {f.on_read for f in group.fields if f.access & READ and f.on_read}
         if "ruser" in effects:
             _fill(result, UNCHECKED, "user-defined read side effect has no derived oracle")
-            continue
-        if effects:
-            if config.no_side_effects:
-                reason = "no_side_effects forbids destructive register reads"
-            elif not config.destructive_reads:
-                reason = "destructive reads require explicit opt-in"
-            else:
-                try:
-                    check_read_allowed(_ReadProbe(next(iter(effects))))
-                except SideEffectError:
-                    reason = "active no_side_effects context forbids destructive register reads"
-            if reason:
-                _fill(result, SKIPPED, reason)
-                continue
-            destructive.append(group_id)
-        else:
-            safe.append(group_id)
+            return None
+        if not effects:
+            return "safe"
+        reason = self._destructive_read_blocker(effects)
+        if reason:
+            _fill(result, SKIPPED, reason)
+            return None
+        return "destructive"
 
-    # Read-only/reset observations precede every write. Destructive registers
-    # are processed only after all non-destructive registers have finished.
-    safe.sort(key=lambda i: any(f.access & WRITE for f in adapter.groups[i].fields))
-    baselines: dict[int, np.ndarray] = {}
+    def _destructive_read_blocker(self, effects: set[str]) -> str:
+        if self.config.no_side_effects:
+            return "no_side_effects forbids destructive register reads"
+        if not self.config.destructive_reads:
+            return "destructive reads require explicit opt-in"
+        try:
+            check_read_allowed(_ReadProbe(next(iter(effects))))
+        except SideEffectError:
+            return "active no_side_effects context forbids destructive register reads"
+        return ""
 
-    def initial_read(group_id: int) -> None:
-        group, result, indices = adapter.groups[group_id], results[group_id], adapter.indices[group_id]
+    # -- phase 1: reset values --------------------------------------------------
+
+    def initial_read(self, group_id: int) -> None:
+        group, result, indices = (
+            self.adapter.groups[group_id],
+            self.results[group_id],
+            self.adapter.indices[group_id],
+        )
         if not any(f.access & READ for f in group.fields):
             _fill(result, UNCHECKED, "write-only register cannot be observed through a master")
             return
         try:
-            observed = adapter.read_many(indices)
+            observed = self.adapter.read_many(indices)
         except Exception as error:
             _transport_failure(result, error, "initial read_many")
             return
-        baselines[group_id] = observed
+        self.baselines[group_id] = observed
         for field, reset, access in zip(group.fields, result.reset, result.access, strict=True):
             access.statuses.fill(UNCHECKED)
             access.reason = "access-policy write probes were not enabled"
@@ -221,66 +274,46 @@ def run(
                 reset.statuses.fill(PASSED)
                 _compare(reset, _slice(observed, field), field.reset, "reset")
 
-    def access_checks(group_id: int) -> None:
-        if group_id not in baselines:
+    # -- phase 2: access policy -------------------------------------------------
+
+    def access_checks(self, group_id: int) -> None:
+        if group_id not in self.baselines:
             return
-        group, result, indices = adapter.groups[group_id], results[group_id], adapter.indices[group_id]
-        initial = baselines.pop(group_id)
+        group, result, indices = (
+            self.adapter.groups[group_id],
+            self.results[group_id],
+            self.adapter.indices[group_id],
+        )
+        initial = self.baselines.pop(group_id)
         expected = _after_read(group, initial)
-        effects = any(f.on_read for f in group.fields if f.access & READ)
+        has_read_effects = any(f.on_read for f in group.fields if f.access & READ)
+        # Per-field, per-register "the precondition was actually exercised" masks.
         read_proven = {
             i: np.zeros(len(indices), dtype=bool)
             for i, field in enumerate(group.fields)
-            if field.on_read in ("rclr", "rset") and field.access & READ
+            if field.on_read in _READ_PROVEN_EFFECTS and field.access & READ
         }
         write_proven = {
             i: np.zeros(len(indices), dtype=bool)
             for i, field in enumerate(group.fields)
-            if field.on_write in ("woclr", "wzc", "wclr", "woset", "wzs", "wset")
-            and field.access & READ
-            and field.access & WRITE
+            if field.on_write in _WRITE_PROVEN_EFFECTS and field.access & READ and field.access & WRITE
         }
 
-        def prove_reads(before: np.ndarray) -> None:
-            for i, proven in read_proven.items():
-                field = group.fields[i]
-                target = (1 << field.width) - 1 if field.on_read == "rclr" else 0
-                proven |= _slice(before, field) == target
-
-        def compare_access(observed: np.ndarray, reference: np.ndarray, phase: str) -> None:
-            for field, check in zip(group.fields, result.access, strict=True):
-                if field.access & READ:
-                    _compare(check, _slice(observed, field), _slice(reference, field), phase)
-
-        if effects:
-            prove_reads(initial)
+        if has_read_effects:
+            self._prove_reads(group, read_proven, initial)
             try:
-                observed = adapter.read_many(indices)
+                observed = self.adapter.read_many(indices)
             except Exception as error:
                 _transport_failure(result, error, "destructive read_many")
                 return
-            compare_access(observed, expected, "read side effect")
-            prove_reads(expected)
+            _compare_access(group, result, observed, expected, "read side effect")
+            self._prove_reads(group, read_proven, expected)
             expected = _after_read(group, expected)
 
-        writes_allowed = not config.no_side_effects and (not config.hardware or config.allow_writes)
-        write_blockers = [
-            "user-defined write side effect" if f.on_write == "wuser" else "singlepulse hardware timing"
-            for f in group.fields
-            if f.access & WRITE and (f.on_write == "wuser" or f.singlepulse)
-        ]
-        if config.hardware and any(f.access & WRITE and not f.access & READ for f in group.fields):
-            write_blockers.append("unobservable write-only sibling cannot be safely preserved")
-        if not writes_allowed or write_blockers:
-            reason = (
-                "no_side_effects forbids write probes"
-                if config.no_side_effects
-                else "; ".join(write_blockers)
-                if write_blockers
-                else "hardware write probes require allow_writes"
-            )
+        blocker = _write_probe_blocker(group, self.config)
+        if blocker:
             for check in result.access:
-                check.reason = reason
+                check.reason = blocker
             return
 
         for field, check in zip(group.fields, result.access, strict=True):
@@ -288,42 +321,55 @@ def run(
                 check.statuses[check.statuses != FAILED] = PASSED
             else:
                 check.reason = "write-only field behavior cannot be observed through a master"
-        full_mask = (1 << (group.width * 8)) - 1
-        declared = sum(f.mask for f in group.fields)
-        reserved = initial & (full_mask ^ declared)
-        patterns = (
-            initial ^ declared,
-            reserved,
-            reserved | declared,
-            reserved | (declared & (full_mask // 3)),
-        )
-        for phase, payload in enumerate(patterns):
+
+        for phase, payload in enumerate(_write_patterns(group, initial)):
             for i, proven in write_proven.items():
                 field = group.fields[i]
-                target = (1 << field.width) - 1 if field.on_write in ("woclr", "wzc", "wclr") else 0
+                target = (1 << field.width) - 1 if field.on_write in _WRITE_CLEARS else 0
                 proven |= _slice(expected, field) == target
             reference = _expected_write(group, expected, payload, phase)
             try:
-                adapter.write_many(indices, payload)
-                observed = adapter.read_many(indices)
+                self.adapter.write_many(indices, payload)
+                observed = self.adapter.read_many(indices)
             except Exception as error:
                 _transport_failure(result, error, "access-policy batch")
                 return
-            compare_access(observed, reference, f"write pattern {phase}")
-            prove_reads(reference)
+            _compare_access(group, result, observed, reference, f"write pattern {phase}")
+            self._prove_reads(group, read_proven, reference)
             expected = _after_read(group, reference)
-            if effects:
+            if has_read_effects:
                 try:
-                    observed = adapter.read_many(indices)
+                    observed = self.adapter.read_many(indices)
                 except Exception as error:
                     _transport_failure(result, error, "read-side-effect verification")
                     return
-                compare_access(observed, expected, f"read side effect after write pattern {phase}")
+                _compare_access(
+                    group, result, observed, expected, f"read side effect after write pattern {phase}"
+                )
                 expected = _after_read(group, expected)
-        for proven_set, reason in (
-            (read_proven, "read-side-effect precondition not sensitized for every field bit"),
-            (write_proven, "write-side-effect precondition not sensitized for every field bit"),
-        ):
+
+        self._demote_unproven(
+            result,
+            (
+                (read_proven, "read-side-effect precondition not sensitized for every field bit"),
+                (write_proven, "write-side-effect precondition not sensitized for every field bit"),
+            ),
+        )
+
+    @staticmethod
+    def _prove_reads(group: GroupSpec, read_proven: dict[int, np.ndarray], before: np.ndarray) -> None:
+        """Mark registers whose rclr/rset field held a value the read could actually change."""
+        for i, proven in read_proven.items():
+            field = group.fields[i]
+            target = (1 << field.width) - 1 if field.on_read == "rclr" else 0
+            proven |= _slice(before, field) == target
+
+    @staticmethod
+    def _demote_unproven(
+        result: GroupResult, proven_sets: tuple[tuple[dict[int, np.ndarray], str], ...]
+    ) -> None:
+        """A pass that never sensitized its side effect is 'unchecked', not 'passed'."""
+        for proven_set, reason in proven_sets:
             for i, proven in proven_set.items():
                 check = result.access[i]
                 unproven = ~proven & (check.statuses != FAILED)
@@ -331,21 +377,61 @@ def run(
                 if np.any(unproven):
                     check.reason = reason
 
+    def finalize(self) -> None:
+        for group, result in zip(self.adapter.groups, self.results, strict=True):
+            if group.fields:
+                result.register_statuses = np.maximum.reduce(
+                    [result.field_statuses(i) for i in range(len(group.fields))]
+                )
+
+
+def _resolve_adapter(
+    database: RegisterDatabase | SignoffAdapter, master: Master | None, config: RunConfig
+) -> SignoffAdapter:
+    if isinstance(database, SignoffAdapter):
+        if master is not None:
+            raise ValueError("Pass a master either to the adapter or run(), not both")
+        return database
+    if master is None:
+        raise ValueError("A master is required; use PolicySimulator(database) for simulation")
+    existing = getattr(master, "layout", None)
+    if (
+        isinstance(existing, SignoffAdapter)
+        and existing.database is database
+        and existing.master is master
+        and existing.batch_size == config.batch_size
+    ):
+        return existing
+    return SignoffAdapter(database, master, batch_size=config.batch_size)
+
+
+def run(
+    database: RegisterDatabase | SignoffAdapter,
+    master: Master | None = None,
+    *,
+    config: RunConfig | None = None,
+) -> SignoffResult:
+    """Run derived checks. No reset command, hardware event, or implicit retry.
+
+    The caller must reset/quiesce hardware beforehand. Every field receives one
+    final result containing separate reset/access evidence. Write-only and
+    unsensitized policies are honestly unchecked, never assumed to pass.
+    """
+    config = config or RunConfig()
+    adapter = _resolve_adapter(database, master, config)
+    runner = _Run(adapter, config)
+    safe, destructive = runner.classify()
     for group_id in safe:
-        initial_read(group_id)
+        runner.initial_read(group_id)
     for group_id in safe:
-        access_checks(group_id)
+        runner.access_checks(group_id)
     for group_id in destructive:
-        initial_read(group_id)
-        access_checks(group_id)
-    for group, result in zip(adapter.groups, results, strict=True):
-        if group.fields:
-            result.register_statuses = np.maximum.reduce(
-                [result.field_statuses(i) for i in range(len(group.fields))]
-            )
+        runner.initial_read(group_id)
+        runner.access_checks(group_id)
+    runner.finalize()
     serialized_config: dict[str, object] = {
         field.name: getattr(config, field.name) for field in fields(config)
     }
     serialized_config["power_domains"] = sorted(config.power_domains)
     serialized_config["security_domains"] = sorted(config.security_domains)
-    return SignoffResult(adapter, results, serialized_config)
+    return SignoffResult(adapter, runner.results, serialized_config)
