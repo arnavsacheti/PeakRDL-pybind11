@@ -11,8 +11,9 @@ that takes named field values and is the form most user code should reach for.
 CLI
 ---
 
-The exporter ships as a ``peakrdl`` subcommand. Run it on a SystemRDL source
-tree to produce a buildable Python module:
+The exporter ships as a ``peakrdl`` subcommand. Its default ``auto`` backend
+selects a native Python module for small designs with build tools, or a
+build-free register database for large designs:
 
 .. code-block:: bash
 
@@ -23,6 +24,51 @@ Build-time options
 
 These flags shape the generated module before you ever ``pip install`` it.
 
+``--backend auto|native|data``
+   Defaults to ``auto``: select ``data`` when the number of distinct register
+   paths exceeds 5,000 (array elements are not counted; native code emits them
+   once), including designs containing memory windows. The data backend supports
+   memory index/slice I/O; hierarchy-array slicing and the richer generated
+   runtime remain native-only. The choice depends only on the design, never on
+   the host's ``PATH``, and is printed to stderr. Explicit ``native`` or ``data``
+   always wins. The Python ``Pybind11Exporter`` API continues to generate native modules.
+
+``--auto-threshold COUNT``
+   Nonnegative register-path cutoff for ``auto`` (default ``5000``). The
+   cutoff is strict: exactly ``COUNT`` paths can remain native.
+
+The ``data`` backend produces only ``registers.npz``. Load it without a C++
+toolchain or chip-specific build:
+
+.. code-block:: python
+
+   from peakrdl_pybind11.datadriven import load
+   from peakrdl_pybind11.masters import OpenOCDMaster
+
+   soc = load("output_dir", master=OpenOCDMaster())
+   values = soc.read_many([0x1000, 0x1004])
+
+   soc.ram[3] = 17
+   words = soc.ram[0:4096]  # NumPy snapshot using bounded transport batches
+   soc.ram[0:4096] = words
+   words = soc.ram.read(start=4, count=16)
+
+Memory windows expose byte ``address``/``size``, word ``entries``/``width``, and
+``len()``. Indexing supports negative indices; slices follow Python bounds and
+require unit stride. Range methods reject out-of-bounds ranges before bus I/O.
+Software read/write permissions are enforced. Ordinary ``snapshot()`` includes
+registers, including explicitly declared registers inside memories, but never
+untyped memory words; opt in with ``snapshot(include_mem=True)``. ``walk()``
+enumerates windows, not their entries. Old databases still load; memory I/O
+requires re-export if the database predates memory geometry/policy metadata.
+Signoff reports include each memory window as explicitly ``unchecked`` with a
+reason: no full-memory reset or data-pattern oracle is derived. Declared
+registers within a memory still receive their normal register/field checks.
+
+Native-generation options below, including output profiles and their artifact
+overrides, are ignored when explicit or automatic backend selection chooses
+``data``; its output remains ``registers.npz``.
+
 ``--soc-name``
    Name of the generated SoC module. Defaults to a name derived from the input
    file. The generated package will be importable as ``import <soc_name>``.
@@ -30,6 +76,20 @@ These flags shape the generated module before you ever ``pip install`` it.
 ``--top``
    Top-level RDL ``addrmap`` node to export. Defaults to the top-level node of
    the elaborated tree. Use this to export a sub-tree of a larger design.
+
+``--output-profile full|compact|minimal``
+   Select native optional artifacts. ``full`` preserves stubs, schema,
+   alias/interrupt metadata and root mirrors. ``compact`` omits schema and
+   root mirrors; ``minimal`` omits all optional artifacts. The same profile
+   can be set with ``output_profile`` in ``[pybind11]`` in ``peakrdl.toml``.
+   Explicit CLI switches take precedence over TOML configuration.
+
+``--gen-schema`` / ``--no-gen-schema`` and other artifact overrides
+   Override a profile with ``--gen-pyi`` / ``--no-gen-pyi``,
+   ``--gen-interrupts`` / ``--no-gen-interrupts``,
+   ``--gen-aliases`` / ``--no-gen-aliases``, or
+   ``--root-mirror`` / ``--no-root-mirror``. These select emitted artifacts,
+   not register layout or runtime I/O semantics.
 
 ``--gen-pyi``
    Generate ``.pyi`` stub files. Stubs declare every node, every enum, every
@@ -39,15 +99,14 @@ These flags shape the generated module before you ever ``pip install`` it.
 
 ``--split-bindings COUNT``
    Split bindings into multiple ``.cpp`` files for parallel compilation when
-   the register count exceeds ``COUNT`` (default ``100``, ``0`` disables the
-   split). Large designs benefit from this because pybind11 binding files are
-   compile-time-heavy.
+   the number of distinct structural register types exceeds ``COUNT``
+   (default ``100``, ``0`` disables the split). Register instances with the
+   same fields, access, documentation and enum/flag layout share native types.
 
 ``--split-by-hierarchy``
-   Split bindings along ``addrmap``/``regfile`` boundaries instead of by raw
-   register count. Recommended for designs that have a clean structural
-   hierarchy — files line up with the RDL tree, which makes incremental
-   rebuilds cheaper.
+   Group each shared register type with the hierarchy containing its first
+   instance. Parent classes remain path-specific; repeated instances do not
+   create additional register binding chunks.
 
 ``--strict-fields=false``
    Build-time opt-out that allows bare attribute assignment such as
@@ -140,6 +199,36 @@ construction:
    # Or attach later, optionally per-region:
    soc = MySoC.create()
    soc.attach_master(MockMaster(), where="peripherals.*")
+
+For multi-die systems, compose local routers through translated address windows:
+
+.. code-block:: python
+
+   from peakrdl_pybind11.runtime.routing import Router
+
+   die0 = Router(jtag0)
+   die1 = Router(jtag1)
+   router = Router()
+   router.attach_window(die0, base=0x0, size=0x10000)
+   router.attach_window(die1, base=0x1_0000_0000, size=0x10000)
+   # System 0x1_0000_0010 reaches die1's local address 0x10.
+   soc = load("output_dir", master=router)
+
+Address-range dispatch uses a lazily compiled interval index, O(log R) per
+access for R resolved regions, retaining most-specific/first-attached precedence.
+Globs and predicates are resolved once when attached. Batched reads and writes
+issue one batch per selected master and reads are returned in input order.
+Ordering is preserved within a master; use separate calls for ordering barriers
+between independent masters.
+
+OpenOCD batches use one Tcl RPC, coalescing adjacent equal-width aligned accesses
+into ``read_memory``/``write_memory`` bursts without sorting or deduplication.
+SSH batches use one SSH invocation, streaming an ordered, stop-on-error shell
+script through stdin; ``devmem`` has no burst interface and still runs once
+per register. ``CallbackMaster`` accepts ``read_many_callback`` and
+``write_many_callback`` for transports that expose their own batching.
+Empty batches perform no I/O. CI uses fake transports to verify semantics and
+round-trip counts; hardware transport latency and throughput are outside CI.
 
 Read a register
 ^^^^^^^^^^^^^^^

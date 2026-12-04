@@ -32,13 +32,13 @@
 <line class="grid" x1="74.0" y1="234.0" x2="886.0" y2="234.0"/>
 <text class="tick" x="66.0" y="238.0" text-anchor="end">0</text>
 <line class="grid" x1="74.0" y1="186.0" x2="886.0" y2="186.0"/>
-<text class="tick" x="66.0" y="190.0" text-anchor="end">12</text>
+<text class="tick" x="66.0" y="190.0" text-anchor="end">5</text>
 <line class="grid" x1="74.0" y1="138.0" x2="886.0" y2="138.0"/>
-<text class="tick" x="66.0" y="142.0" text-anchor="end">25</text>
+<text class="tick" x="66.0" y="142.0" text-anchor="end">10</text>
 <line class="grid" x1="74.0" y1="90.0" x2="886.0" y2="90.0"/>
-<text class="tick" x="66.0" y="94.0" text-anchor="end">38</text>
+<text class="tick" x="66.0" y="94.0" text-anchor="end">15</text>
 <line class="grid" x1="74.0" y1="42.0" x2="886.0" y2="42.0"/>
-<text class="tick" x="66.0" y="46.0" text-anchor="end">50</text>
+<text class="tick" x="66.0" y="46.0" text-anchor="end">20</text>
 <line class="axis" x1="74.0" y1="234.0" x2="886.0" y2="234.0"/>
 <text class="tick" x="74.0" y="256.0" text-anchor="middle">1k</text>
 <text class="tick" x="209.3" y="256.0" text-anchor="middle">5k</text>
@@ -47,24 +47,24 @@
 <text class="tick" x="615.3" y="256.0" text-anchor="middle">50k</text>
 <text class="tick" x="750.7" y="256.0" text-anchor="middle">75k</text>
 <text class="tick" x="886.0" y="256.0" text-anchor="middle">100k+</text>
-<polyline class="series series-a" points="74.0,233.6 209.3,232.1 344.7,229.8 480.0,221.8 615.3,208.9 750.7,193.6 886.0,179.6" aria-label="Compile + elaborate"/>
-<circle class="point series-a" cx="74.0" cy="233.6" r="3.5"/>
-<circle class="point series-a" cx="209.3" cy="232.1" r="3.5"/>
-<circle class="point series-a" cx="344.7" cy="229.8" r="3.5"/>
-<circle class="point series-a" cx="480.0" cy="221.8" r="3.5"/>
-<circle class="point series-a" cx="615.3" cy="208.9" r="3.5"/>
-<circle class="point series-a" cx="750.7" cy="193.6" r="3.5"/>
-<circle class="point series-a" cx="886.0" cy="179.6" r="3.5"/>
-<text class="value-label" x="882.0" y="195.6" text-anchor="end">14</text>
-<polyline class="series series-b" points="74.0,232.2 209.3,226.2 344.7,219.2 480.0,197.9 615.3,158.6 750.7,121.2 886.0,89.1" aria-label="Export"/>
+<polyline class="series series-a" points="74.0,233.3 209.3,230.4 344.7,226.9 480.0,215.0 615.3,194.6 750.7,176.5 886.0,154.1" aria-label="Compile + elaborate"/>
+<circle class="point series-a" cx="74.0" cy="233.3" r="3.5"/>
+<circle class="point series-a" cx="209.3" cy="230.4" r="3.5"/>
+<circle class="point series-a" cx="344.7" cy="226.9" r="3.5"/>
+<circle class="point series-a" cx="480.0" cy="215.0" r="3.5"/>
+<circle class="point series-a" cx="615.3" cy="194.6" r="3.5"/>
+<circle class="point series-a" cx="750.7" cy="176.5" r="3.5"/>
+<circle class="point series-a" cx="886.0" cy="154.1" r="3.5"/>
+<text class="value-label" x="882.0" y="170.1" text-anchor="end">8.3</text>
+<polyline class="series series-b" points="74.0,232.2 209.3,228.1 344.7,222.1 480.0,202.4 615.3,174.8 750.7,138.2 886.0,103.7" aria-label="Export"/>
 <circle class="point series-b" cx="74.0" cy="232.2" r="3.5"/>
-<circle class="point series-b" cx="209.3" cy="226.2" r="3.5"/>
-<circle class="point series-b" cx="344.7" cy="219.2" r="3.5"/>
-<circle class="point series-b" cx="480.0" cy="197.9" r="3.5"/>
-<circle class="point series-b" cx="615.3" cy="158.6" r="3.5"/>
-<circle class="point series-b" cx="750.7" cy="121.2" r="3.5"/>
-<circle class="point series-b" cx="886.0" cy="89.1" r="3.5"/>
-<text class="value-label" x="882.0" y="80.1" text-anchor="end">38</text>
+<circle class="point series-b" cx="209.3" cy="228.1" r="3.5"/>
+<circle class="point series-b" cx="344.7" cy="222.1" r="3.5"/>
+<circle class="point series-b" cx="480.0" cy="202.4" r="3.5"/>
+<circle class="point series-b" cx="615.3" cy="174.8" r="3.5"/>
+<circle class="point series-b" cx="750.7" cy="138.2" r="3.5"/>
+<circle class="point series-b" cx="886.0" cy="103.7" r="3.5"/>
+<text class="value-label" x="882.0" y="94.7" text-anchor="end">14</text>
 <line class="series series-a" x1="81.0" y1="52.0" x2="99.0" y2="52.0"/>
 <text class="legend" x="106.0" y="56.0">Compile + elaborate</text>
 <line class="series series-b" x1="81.0" y1="70.0" x2="99.0" y2="70.0"/>
@@ -76,13 +76,13 @@
 <line class="grid" x1="74.0" y1="510.0" x2="436.0" y2="510.0"/>
 <text class="tick" x="66.0" y="514.0" text-anchor="end">0</text>
 <line class="grid" x1="74.0" y1="462.0" x2="436.0" y2="462.0"/>
-<text class="tick" x="66.0" y="466.0" text-anchor="end">2.5</text>
+<text class="tick" x="66.0" y="466.0" text-anchor="end">1.2</text>
 <line class="grid" x1="74.0" y1="414.0" x2="436.0" y2="414.0"/>
-<text class="tick" x="66.0" y="418.0" text-anchor="end">5</text>
+<text class="tick" x="66.0" y="418.0" text-anchor="end">2.5</text>
 <line class="grid" x1="74.0" y1="366.0" x2="436.0" y2="366.0"/>
-<text class="tick" x="66.0" y="370.0" text-anchor="end">7.5</text>
+<text class="tick" x="66.0" y="370.0" text-anchor="end">3.8</text>
 <line class="grid" x1="74.0" y1="318.0" x2="436.0" y2="318.0"/>
-<text class="tick" x="66.0" y="322.0" text-anchor="end">10</text>
+<text class="tick" x="66.0" y="322.0" text-anchor="end">5</text>
 <line class="axis" x1="74.0" y1="510.0" x2="436.0" y2="510.0"/>
 <text class="tick" x="74.0" y="532.0" text-anchor="middle">1k</text>
 <text class="tick" x="134.3" y="532.0" text-anchor="middle">5k</text>
@@ -91,15 +91,15 @@
 <text class="tick" x="315.3" y="532.0" text-anchor="middle">50k</text>
 <text class="tick" x="375.7" y="532.0" text-anchor="middle">75k</text>
 <text class="tick" x="436.0" y="532.0" text-anchor="middle">100k+</text>
-<polyline class="series series-a" points="74.0,507.5 134.3,500.9 194.7,492.8 255.0,468.3 315.3,427.7 375.7,401.5 436.0,359.8" aria-label="Peak RSS"/>
-<circle class="point series-a" cx="74.0" cy="507.5" r="3.5"/>
-<circle class="point series-a" cx="134.3" cy="500.9" r="3.5"/>
-<circle class="point series-a" cx="194.7" cy="492.8" r="3.5"/>
-<circle class="point series-a" cx="255.0" cy="468.3" r="3.5"/>
-<circle class="point series-a" cx="315.3" cy="427.7" r="3.5"/>
-<circle class="point series-a" cx="375.7" cy="401.5" r="3.5"/>
-<circle class="point series-a" cx="436.0" cy="359.8" r="3.5"/>
-<text class="value-label" x="432.0" y="350.8" text-anchor="end">7.8</text>
+<polyline class="series series-a" points="74.0,507.0 134.3,501.3 194.7,495.1 255.0,474.1 315.3,441.2 375.7,408.7 436.0,391.7" aria-label="Peak RSS"/>
+<circle class="point series-a" cx="74.0" cy="507.0" r="3.5"/>
+<circle class="point series-a" cx="134.3" cy="501.3" r="3.5"/>
+<circle class="point series-a" cx="194.7" cy="495.1" r="3.5"/>
+<circle class="point series-a" cx="255.0" cy="474.1" r="3.5"/>
+<circle class="point series-a" cx="315.3" cy="441.2" r="3.5"/>
+<circle class="point series-a" cx="375.7" cy="408.7" r="3.5"/>
+<circle class="point series-a" cx="436.0" cy="391.7" r="3.5"/>
+<text class="value-label" x="432.0" y="382.7" text-anchor="end">3.1</text>
 </g>
 <g class="panel" aria-label="Generated source footprint">
 <text class="panel-title" x="470.0" y="304.0">Generated source footprint</text>
@@ -107,13 +107,13 @@
 <line class="grid" x1="524.0" y1="510.0" x2="886.0" y2="510.0"/>
 <text class="tick" x="516.0" y="514.0" text-anchor="end">0</text>
 <line class="grid" x1="524.0" y1="462.0" x2="886.0" y2="462.0"/>
-<text class="tick" x="516.0" y="466.0" text-anchor="end">1.2</text>
+<text class="tick" x="516.0" y="466.0" text-anchor="end">0.5</text>
 <line class="grid" x1="524.0" y1="414.0" x2="886.0" y2="414.0"/>
-<text class="tick" x="516.0" y="418.0" text-anchor="end">2.5</text>
+<text class="tick" x="516.0" y="418.0" text-anchor="end">1</text>
 <line class="grid" x1="524.0" y1="366.0" x2="886.0" y2="366.0"/>
-<text class="tick" x="516.0" y="370.0" text-anchor="end">3.8</text>
+<text class="tick" x="516.0" y="370.0" text-anchor="end">1.5</text>
 <line class="grid" x1="524.0" y1="318.0" x2="886.0" y2="318.0"/>
-<text class="tick" x="516.0" y="322.0" text-anchor="end">5</text>
+<text class="tick" x="516.0" y="322.0" text-anchor="end">2</text>
 <line class="axis" x1="524.0" y1="510.0" x2="886.0" y2="510.0"/>
 <text class="tick" x="524.0" y="532.0" text-anchor="middle">1k</text>
 <text class="tick" x="584.3" y="532.0" text-anchor="middle">5k</text>
@@ -122,14 +122,14 @@
 <text class="tick" x="765.3" y="532.0" text-anchor="middle">50k</text>
 <text class="tick" x="825.7" y="532.0" text-anchor="middle">75k</text>
 <text class="tick" x="886.0" y="532.0" text-anchor="middle">100k+</text>
-<polyline class="series series-a" points="524.0,509.1 584.3,505.3 644.7,500.6 705.0,486.5 765.3,462.9 825.7,439.4 886.0,415.8" aria-label="Sources"/>
+<polyline class="series series-a" points="524.0,509.1 584.3,505.3 644.7,500.7 705.0,486.8 765.3,463.5 825.7,440.3 886.0,417.1" aria-label="Sources"/>
 <circle class="point series-a" cx="524.0" cy="509.1" r="3.5"/>
 <circle class="point series-a" cx="584.3" cy="505.3" r="3.5"/>
-<circle class="point series-a" cx="644.7" cy="500.6" r="3.5"/>
-<circle class="point series-a" cx="705.0" cy="486.5" r="3.5"/>
-<circle class="point series-a" cx="765.3" cy="462.9" r="3.5"/>
-<circle class="point series-a" cx="825.7" cy="439.4" r="3.5"/>
-<circle class="point series-a" cx="886.0" cy="415.8" r="3.5"/>
-<text class="value-label" x="882.0" y="406.8" text-anchor="end">2.5</text>
+<circle class="point series-a" cx="644.7" cy="500.7" r="3.5"/>
+<circle class="point series-a" cx="705.0" cy="486.8" r="3.5"/>
+<circle class="point series-a" cx="765.3" cy="463.5" r="3.5"/>
+<circle class="point series-a" cx="825.7" cy="440.3" r="3.5"/>
+<circle class="point series-a" cx="886.0" cy="417.1" r="3.5"/>
+<text class="value-label" x="882.0" y="408.1" text-anchor="end">0.97</text>
 </g>
 </svg>

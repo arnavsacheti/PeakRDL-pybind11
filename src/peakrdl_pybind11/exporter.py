@@ -11,7 +11,6 @@ from typing import TypedDict
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 from systemrdl.node import (
-    AddressableNode,
     AddrmapNode,
     FieldNode,
     MemNode,
@@ -249,6 +248,10 @@ class Nodes(TypedDict):
     addrmaps: list[AddrmapNode]
     regfiles: list[RegfileNode]
     regs: list[RegNode]
+    # First representative of each register/field structural interface.
+    # ``regs`` remains the complete instance-path list for runtime metadata
+    # and post-export plugins; only this list emits native classes.
+    reg_types: list[RegNode]
     fields: list[FieldNode]
     mems: list[MemNode]
     flag_regs: list[RegNode]
@@ -377,14 +380,14 @@ class Pybind11Exporter:
         )
         self.env.filters["pybind_name"] = self._pybind_name_from_node
         self.env.filters["enum_member"] = self._enum_member_name
+        self.env.filters["register_type"] = self._register_type_name
+        self.env.filters["register_index"] = self._register_index
+
+        def is_register(value: object) -> bool:
+            return isinstance(value, RegNode)
+
+        self.env.tests["register"] = is_register
         self.env.filters["cpp_string"] = self._cpp_string_escape
-        # Reports the array-base absolute address of a node, skipping
-        # per-entry stride contribution from any arrayed ancestor.
-        # Equivalent to ``node.absolute_address`` when nothing in the
-        # lineage is arrayed; falls back to ``raw_absolute_address`` as
-        # soon as any ancestor is. Surfaced as a filter so the runtime
-        # template can stay declarative.
-        self.env.filters["array_base_address"] = self._array_base_address
         # ``repr`` produces a properly-quoted, escape-safe Python literal
         # for any value — used by the signals block in ``runtime.py.jinja``
         # to inline RDL paths and UDP keys without re-implementing escape
@@ -415,6 +418,9 @@ class Pybind11Exporter:
         # the stub side and the permissive ``TagsNamespace`` at runtime.
         self._udp_type_map: dict[str, str] = {}
         self._named_type_names: dict[NamedTypeKey, str] = {}
+        self._register_type_names: dict[str, str] = {}
+        self._register_indices: dict[str, int] = {}
+        self._register_types: dict[tuple[object, ...], RegNode] = {}
 
         # Discover sibling-unit exporter plugins. Each plugin's
         # ``register(self)`` runs immediately so it can install Jinja
@@ -452,12 +458,11 @@ class Pybind11Exporter:
             soc_name: Name of the SoC module (default: derived from top node)
             soc_version: Version string for the SoC module (default: "0.1.0")
             gen_pyi: Override generation of .pyi stub files for type hints.
-            split_bindings: Split bindings into multiple files when register count exceeds this threshold.
+            split_bindings: Split bindings when the structural register type count exceeds this threshold.
                            Set to 0 to disable splitting. Default: 100
                            Ignored when split_by_hierarchy is True.
-            split_by_hierarchy: When True, split bindings by addrmap/regfile hierarchy instead of
-                               by register count. This keeps related registers together and provides
-                               more logical grouping. Default: False
+            split_by_hierarchy: Group bindings by addrmap/regfile hierarchy, assigning each shared
+                               register type to its first instance's group. Default: False
             interrupt_pattern: Optional override for the interrupt-state-register matcher used by
                                the feature_detection exporter plugin. Accepts a regex string,
                                compiled ``re.Pattern``, or a callable ``(name: str) -> bool``.
@@ -661,33 +666,52 @@ class Pybind11Exporter:
             self._name_cache[path] = self._sanitize_identifier(sanitized_path)
         return self._name_cache[path]
 
-    @staticmethod
-    def _array_base_address(node: AddressableNode) -> int:
-        """Return the array-base absolute address of ``node``.
+    def _register_type_name(self, node: Node) -> str:
+        """Return the canonical native class stem, leaving parent types path-specific."""
+        if isinstance(node, RegNode):
+            name = self._register_type_names.get(node.get_path())
+            if name is not None:
+                return name
+        return self._pybind_name_from_node(node)
 
-        Equivalent to ``node.absolute_address`` when neither ``node``
-        nor any ancestor is arrayed. As soon as any link in the
-        lineage is arrayed, ``absolute_address`` raises (it needs a
-        concrete ``current_idx`` to derive a per-entry address), so we
-        fall back to ``raw_absolute_address`` which sums the raw
-        offsets and ignores per-entry stride contribution. The C++
-        ``ArrayBase`` constructor reconstructs the per-entry absolute
-        offset at runtime; the runtime metadata only needs the base.
+    def _register_index(self, node: RegNode) -> int:
+        """Index of an instance path in the generated runtime metadata table."""
+        return self._register_indices[node.get_path()]
 
-        Used as the ``array_base_address`` Jinja filter from the
-        runtime template's ``_REGISTER_INFO`` block to handle registers
-        whose ancestor chain includes an arrayed regfile (Phase 2 of
-        Tier 3 array support, issue #138). Phase 1 was simpler — only
-        the register itself could be arrayed.
+    def _register_key(self, reg: RegNode, nodes: Nodes) -> tuple[object, ...]:
+        """Fingerprint everything baked into a register, its fields and Python surface.
+
+        Names and offsets of the register itself, including array dimensions,
+        belong to instances. Field names, docs, access, side effects and enum
+        layouts belong to the shared class. Named-definition identity is not
+        structural: separately declared but identical registers can share.
         """
-        cur: Node | None = node
-        while cur is not None:
-            if isinstance(cur, RootNode):
-                break
-            if getattr(cur, "is_array", False):
-                return int(node.raw_absolute_address)
-            cur = cur.parent
-        return int(node.absolute_address)
+        fields = tuple(
+            (
+                field.inst_name,
+                field.low,
+                field.width,
+                field.is_hw_readable,
+                field.is_sw_readable,
+                field.is_hw_writable,
+                field.is_sw_writable,
+                field.get_property("desc"),
+                field.get_property("onread"),
+                field.get_property("onwrite"),
+                field.get_property("singlepulse"),
+                tuple(nodes["field_encodes"].get(field.get_path(), ())),
+            )
+            for field in reg.fields()
+        )
+        return (
+            reg.size,
+            reg.get_property("regwidth"),
+            reg.get_property("desc"),
+            self._get_bool_property(reg, "is_flag"),
+            self._get_bool_property(reg, "is_enum"),
+            tuple(nodes["register_members"].get(id(reg), ())),
+            fields,
+        )
 
     @staticmethod
     def _cpp_string_escape(value: object) -> str:
@@ -806,7 +830,7 @@ class Pybind11Exporter:
 
     def _generate_bindings(self, nodes: Nodes) -> None:
         """Generate PyBind11 bindings C++ file(s)"""
-        reg_count = len(nodes["regs"])
+        reg_count = len(nodes["reg_types"])
 
         # Determine split mode
         if self.split_by_hierarchy:
@@ -837,7 +861,7 @@ class Pybind11Exporter:
 
     def _generate_split_bindings(self, nodes: Nodes) -> None:
         """Generate multiple split binding files for parallel compilation"""
-        regs = nodes["regs"]
+        regs = nodes["reg_types"]
         chunk_size = self.split_bindings
         num_chunks = (len(regs) + chunk_size - 1) // chunk_size  # Ceiling division
 
@@ -931,8 +955,8 @@ class Pybind11Exporter:
         regfiles_map = {id(rf): rf for rf in nodes["regfiles"]}
         addrmaps_map = {id(am): am for am in nodes["addrmaps"] if am != self.top_node}
 
-        # Single pass through all registers to find their grouping parent
-        for reg in nodes["regs"]:
+        # Bind each structural register type only in its first instance's group.
+        for reg in nodes["reg_types"]:
             # Walk up the hierarchy to find the first regfile or addrmap (excluding top)
             group_parent = None
             current: AddrmapNode | MemNode | RegNode | RootNode | None = reg.parent
@@ -986,7 +1010,7 @@ class Pybind11Exporter:
 
     def _generate_setup_py(self, nodes: Nodes) -> None:
         """Generate CMakeLists.txt and pyproject.toml for building the C++ extension"""
-        reg_count = len(nodes["regs"])
+        reg_count = len(nodes["reg_types"])
 
         # Determine if we're using split bindings and count the chunks
         if self.split_by_hierarchy:
@@ -1061,10 +1085,14 @@ class Pybind11Exporter:
     def _collect_nodes(self, node: Node, nodes: Nodes | None = None) -> Nodes:
         """Recursively collect all nodes in the hierarchy"""
         if nodes is None:
+            self._register_type_names.clear()
+            self._register_indices.clear()
+            self._register_types.clear()
             nodes = {
                 "addrmaps": [],
                 "regfiles": [],
                 "regs": [],
+                "reg_types": [],
                 "fields": [],
                 "mems": [],
                 "flag_regs": [],
@@ -1240,6 +1268,15 @@ class Pybind11Exporter:
                         nodes["field_encodes"][field.get_path()] = [
                             (str(name), int(member.value)) for name, member in members.items()
                         ]
+            path = node.get_path()
+            self._register_indices[path] = len(nodes["regs"]) - 1
+            key = self._register_key(node, nodes)
+            canonical = self._register_types.get(key)
+            if canonical is None:
+                canonical = node
+                self._register_types[key] = node
+                nodes["reg_types"].append(node)
+            self._register_type_names[path] = self._pybind_name_from_node(canonical)
 
         return nodes
 

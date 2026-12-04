@@ -51,7 +51,7 @@ def test_checked_scale_results_cover_100k_region() -> None:
         assert point["region_bytes"] == point["registers"] * 4
 
     assert points[-1]["fields"] == 500_005
-    assert points[-1]["binding_chunks"] == 391
+    assert points[-1]["binding_chunks"] == 1
 
 
 def test_checked_sparse_results_span_2tib() -> None:
@@ -99,7 +99,7 @@ def test_checked_field_profile_matrix_covers_all_100k_shapes() -> None:
             assert point["last_address"] == (point["registers"] - 1) * 4
             assert point["wheel_bytes"] is None
         assert points[-1]["fields"] == EXPECTED_100K_PROFILE_FIELDS[profile_id]
-        assert points[-1]["binding_chunks"] == 391
+        assert points[-1]["binding_chunks"] == 1
 
 
 @pytest.mark.parametrize(("profile_id", "expected_fields"), EXPECTED_100K_PROFILE_FIELDS.items())
@@ -214,7 +214,11 @@ def test_scale_fixture_covers_entire_contiguous_region(tmp_path: Path) -> None:
         "occupied_bytes": 1_028,
         "address_density": 1.0,
     }
-    assert len(list(output_dir.glob("*_bindings_*.cpp"))) == 2
+    # Identical register layouts share one class and binding chunk across
+    # both regfiles, without changing the validated instance/address region.
+    assert len(list(output_dir.glob("*_bindings_*.cpp"))) == 1
+    descriptor = (output_dir / "scale_fixture_descriptors.hpp").read_text()
+    assert descriptor.count(": public RegisterBase {") == 1
 
 
 @pytest.mark.scaling
@@ -237,7 +241,7 @@ def test_export_100k_registers_500k_fields() -> None:
     assert result["first_address"] == 0
     assert result["last_address"] == 400_000
     assert result["region_bytes"] == 400_004
-    assert result["binding_chunks"] == 391
+    assert result["binding_chunks"] == 1
 
 
 @pytest.mark.scaling

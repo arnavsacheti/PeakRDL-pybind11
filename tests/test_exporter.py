@@ -3,9 +3,11 @@ Basic tests for PeakRDL-pybind11 exporter
 """
 
 import ast
+import json
 import os
 import re
 import tempfile
+from pathlib import Path
 
 import pytest
 from systemrdl import RDLCompiler
@@ -427,9 +429,10 @@ addrmap hierarchical_soc {
             # Verify main bindings file exists
             assert os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings.cpp'))
             
-            # Should have chunk files (one per regfile: peripheral1 and peripheral2)
+            # All four registers share one structural type, so only the
+            # first hierarchy group needs a register-binding chunk.
             assert os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings_0.cpp'))
-            assert os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings_1.cpp'))
+            assert not os.path.exists(os.path.join(tmpdir, 'hierarchical_soc_bindings_1.cpp'))
             
             # Read main bindings file
             with open(os.path.join(tmpdir, 'hierarchical_soc_bindings.cpp')) as f:
@@ -437,7 +440,7 @@ addrmap hierarchical_soc {
             
             # Verify it has forward declarations and calls to chunk functions
             assert 'bind_registers_chunk_0' in main_content
-            assert 'bind_registers_chunk_1' in main_content
+            assert 'bind_registers_chunk_1' not in main_content
             
             # Read chunk file and verify it has register bindings
             with open(os.path.join(tmpdir, 'hierarchical_soc_bindings_0.cpp')) as f:
@@ -451,7 +454,7 @@ addrmap hierarchical_soc {
             
             assert 'hierarchical_soc_bindings.cpp' in cmake_content
             assert 'hierarchical_soc_bindings_0.cpp' in cmake_content
-            assert 'hierarchical_soc_bindings_1.cpp' in cmake_content
+            assert 'hierarchical_soc_bindings_1.cpp' not in cmake_content
     
     def test_no_split_bindings(self):
         """Test that bindings are not split when below threshold"""
@@ -566,6 +569,7 @@ addrmap hierarchical_soc {
             lstrip_blocks=True,
         )
         env.filters["pybind_name"] = exporter._pybind_name_from_node
+        env.filters["register_type"] = exporter._register_type_name
         env.filters["safe_id"] = exporter._sanitize_identifier
         env.filters["named_type"] = exporter._named_type_for_node
         env.filters["members"] = exporter._members_for_node
@@ -620,6 +624,7 @@ addrmap hierarchical_soc {
             lstrip_blocks=True,
         )
         env.filters["pybind_name"] = exporter._pybind_name_from_node
+        env.filters["register_type"] = exporter._register_type_name
         env.filters["safe_id"] = exporter._sanitize_identifier
         env.filters["named_type"] = exporter._named_type_for_node
         env.filters["members"] = exporter._members_for_node
@@ -667,6 +672,7 @@ addrmap hierarchical_soc {
             lstrip_blocks=True,
         )
         env.filters["pybind_name"] = exporter._pybind_name_from_node
+        env.filters["register_type"] = exporter._register_type_name
         env.filters["safe_id"] = exporter._sanitize_identifier
         env.filters["named_type"] = exporter._named_type_for_node
         env.filters["members"] = exporter._members_for_node
@@ -680,6 +686,27 @@ addrmap hierarchical_soc {
 
         # Per-axis tight tuple overload: 2 axes -> Range(0, 1) and Range(0, 3).
         assert "tuple[Annotated[int, Range(0, 1)], Annotated[int, Range(0, 3)]]" in rendered
+
+    def test_schema_preserves_register_and_field_udps(self, tmp_path: Path) -> None:
+        source = tmp_path / "udps.rdl"
+        source.write_text("""
+            property chip_tag { type=string; component=reg; };
+            property safe_read { type=boolean; component=field; };
+            addrmap udp_soc {
+                reg {
+                    chip_tag="control";
+                    field {sw=rw; hw=r; safe_read=true;} value[31:0];
+                } ctrl;
+            };
+        """)
+        compiler = RDLCompiler()
+        compiler.compile_file(str(source))
+        output = tmp_path / "generated"
+        Pybind11Exporter().export(compiler.elaborate().top, output, soc_name="udp_soc")
+        schema = json.loads((output / "schema.json").read_text())
+        register = schema["soc"]["children"][0]
+        assert register["udps"] == {"chip_tag": "control"}
+        assert register["fields"][0]["udps"] == {"safe_read": True}
 
     @staticmethod
     def _write_rdl(content):

@@ -22,6 +22,7 @@ else:
         ExporterSubcommandPlugin = object  # type: ignore[misc]
 
 from . import cli as _cli
+from .cli._backend import parse_auto_threshold, select_backend
 from .exporter import _KNOWN_UDPS, Pybind11Exporter
 
 
@@ -105,6 +106,19 @@ class Exporter(ExporterSubcommandPlugin):
     def add_exporter_arguments(self, arg_group: "argparse._ActionsContainer") -> None:
         """Add exporter-specific arguments to the command line"""
         arg_group.add_argument(
+            "--backend",
+            choices=("auto", "native", "data"),
+            default="auto",
+            help="auto selects data for large maps; native generates C++; data writes registers.npz",
+        )
+        arg_group.add_argument(
+            "--auto-threshold",
+            type=parse_auto_threshold,
+            default=5000,
+            metavar="COUNT",
+            help="Use data in auto mode when distinct register paths exceed COUNT (default: 5000)",
+        )
+        arg_group.add_argument(
             "--soc-name",
             dest="soc_name",
             metavar="NAME",
@@ -122,8 +136,8 @@ class Exporter(ExporterSubcommandPlugin):
             choices=("full", "compact", "minimal"),
             default=None,
             help=(
-                "Optional-output profile: full preserves the historical manifest; compact omits "
-                "schema/root mirrors; minimal omits all optional artifacts"
+                "Native optional-output profile: full preserves the historical manifest; compact omits "
+                "schema/root mirrors; minimal omits all optional artifacts. Ignored by the data backend."
             ),
         )
         _add_boolean_pair(
@@ -168,10 +182,9 @@ class Exporter(ExporterSubcommandPlugin):
             metavar="COUNT",
             default=100,
             help=(
-                "Split bindings into multiple files for parallel compilation when register count "
-                "exceeds this threshold. This significantly speeds up compilation for large "
-                "register maps. Set to 0 to disable splitting. Ignored when --split-by-hierarchy "
-                "is used. (default: 100)"
+                "Split bindings into multiple files for parallel compilation when the distinct "
+                "structural register type count exceeds this threshold. Set to 0 to disable "
+                "splitting. Ignored when --split-by-hierarchy is used. (default: 100)"
             ),
         )
         arg_group.add_argument(
@@ -180,10 +193,8 @@ class Exporter(ExporterSubcommandPlugin):
             action="store_true",
             default=False,
             help=(
-                "Split bindings by addrmap/regfile hierarchy instead of by register count. "
-                "This keeps related registers together in the same compilation unit, providing "
-                "more logical grouping and better organization. Recommended for large designs "
-                "with clear hierarchical structure."
+                "Group bindings by addrmap/regfile hierarchy instead of by register type count. "
+                "Each shared register type belongs to its first instance's hierarchy group."
             ),
         )
         arg_group.add_argument(
@@ -227,6 +238,18 @@ class Exporter(ExporterSubcommandPlugin):
         # returns truthy we are done here. ``--explore`` is post-export
         # and goes through ``run_post_handlers`` below.
         if _cli.try_handle(options):
+            return
+
+        backend = getattr(options, "backend", "auto")
+        if backend == "auto":
+            backend = select_backend(top_node, getattr(options, "auto_threshold", 5000))
+            import sys
+
+            print(f"peakrdl pybind11: --backend auto selected '{backend}'", file=sys.stderr)
+        if backend == "data":
+            from .datadriven import export_datadriven
+
+            export_datadriven(top_node, options.output)
             return
 
         exporter = Pybind11Exporter()

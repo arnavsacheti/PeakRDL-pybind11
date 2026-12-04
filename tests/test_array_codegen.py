@@ -158,13 +158,13 @@ class TestArrayDescriptorEmission:
         assert "0x100," in desc  # relative offset of the array base.
         assert "8, 4" in desc  # num_entries, stride bytes
 
-    def test_entry_class_has_zero_relative_offset(self, tmp_path: Path) -> None:
-        """Arrayed entry class uses 0 relative offset (ArrayBase adds idx*stride)."""
+    def test_array_supplies_entry_instance_data(self, tmp_path: Path) -> None:
+        """ArrayBase supplies the name and zero relative offset to shared entries."""
         out = _export(SIMPLE_ARRAY_RDL, tmpdir=tmp_path)
         desc = (out / "simple_array_soc_descriptors.hpp").read_text()
-        # The entry's RegisterBase ctor passes ``base_offset, 0x0, 4`` —
-        # the per-entry offset comes from ArrayBase at construction.
-        assert 'RegisterBase("lut", base_offset, 0x0, 4)' in desc
+        assert "RegisterBase(name, base_offset, relative_offset, 4, metadata_index)" in desc
+        assert "entries_.emplace_back(name, base, 0, index)" in desc
+        assert '"lut", 0)' in desc
 
     def test_parent_instantiates_array_type(self, tmp_path: Path) -> None:
         """The SoC class member is typed ``<entry>_array_t`` not ``<entry>_t``."""

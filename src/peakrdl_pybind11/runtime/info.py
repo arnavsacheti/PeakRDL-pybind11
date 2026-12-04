@@ -586,15 +586,19 @@ else:
            :func:`from_rdl_node`.
         3. Else fall back to a default ``Info``.
 
-        For array entries (issue #140 Gap 2), the per-instance C++
-        ``offset`` attribute is the entry's absolute address — distinct
-        from the class-level ``"address"`` which is the array base.
-        When the instance exposes a non-zero ``offset`` and the class
-        meta describes a register, prefer the instance value so
-        ``soc.lut[i].info.address`` resolves to the per-entry address.
+        Shared native register types carry an instance-path metadata index.
+        Resolve names and paths through that table, while addresses always
+        come from the live instance (including array entries and relocation).
         """
         meta = getattr(type(node_instance), "__peakrdl_meta__", None)
         if isinstance(meta, dict):
+            instances = meta.get("instances", {})
+            instance_meta = (
+                instances.get(getattr(node_instance, "_rdl_index", None), meta)
+                if isinstance(instances, dict)
+                else meta
+            )
+            reg_path = instance_meta.get("path", "")
             # Field-level meta carries ``lsb`` (or ``"width"``) instead of
             # the register-level ``"fields"`` sub-dict. Detect by presence
             # of an ``"lsb"`` key; that's what the template emits for
@@ -603,7 +607,7 @@ else:
                 return Info(
                     name=meta.get("name", ""),
                     desc=meta.get("desc"),
-                    path=meta.get("path", ""),
+                    path=meta.get("path", f"{reg_path}.{meta.get('rdl_name', meta.get('name', ''))}"),
                     offset=int(meta.get("lsb", 0)),
                     regwidth=meta.get("field_width")
                     if meta.get("field_width") is not None
@@ -615,7 +619,6 @@ else:
             fields: dict[str, Info] = {}
             spec = meta.get("fields", {})
             field_info_meta = meta.get("field_info", {}) if isinstance(meta.get("field_info"), dict) else {}
-            reg_path = meta.get("path", "")
             if isinstance(spec, dict):
                 for fname, fspec in spec.items():
                     if isinstance(fspec, tuple) and len(fspec) == 2:
@@ -623,26 +626,19 @@ else:
                         fmeta = field_info_meta.get(fname, {}) if isinstance(field_info_meta, dict) else {}
                         fields[fname] = Info(
                             name=fname,
-                            path=fmeta.get("path", f"{reg_path}.{fname}"),
+                            path=fmeta.get("path", f"{reg_path}.{fmeta.get('rdl_name', fname)}"),
                             offset=lsb,
                             regwidth=width,
                             on_read=fmeta.get("on_read"),
                             on_write=fmeta.get("on_write"),
                             singlepulse=bool(fmeta.get("singlepulse", False)),
                         )
-            # Per-instance address override for array entries (Gap 2):
-            # the class-level meta carries the array BASE address, but the
-            # entry exposes its own absolute address via ``offset``. Prefer
-            # the instance's ``offset`` so consumers keyed on
-            # ``info.address`` (SimMaster's ``_models`` map, snapshot path
-            # keys, observers) see distinct values per entry.
-            class_address = meta.get("address", 0)
-            address = class_address
+            address = instance_meta.get("address", 0)
             instance_offset = getattr(node_instance, "offset", None)
-            if isinstance(instance_offset, int) and instance_offset != 0:
+            if isinstance(instance_offset, int):
                 address = instance_offset
             return Info(
-                name=meta.get("name", ""),
+                name=instance_meta.get("name", ""),
                 desc=meta.get("desc"),
                 address=address,
                 offset=instance_offset if isinstance(instance_offset, int) else 0,

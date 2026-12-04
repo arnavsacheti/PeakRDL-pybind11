@@ -112,6 +112,7 @@ in one place -- is available as a single document.
    concepts/aliases
    concepts/side_effects
    concepts/specialized
+   concepts/signoff
    concepts/bus_layer
    concepts/wait_poll
    concepts/snapshots

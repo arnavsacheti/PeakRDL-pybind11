@@ -171,6 +171,7 @@ class TestStubUDPNamespace:
                 lstrip_blocks=True,
             )
             env.filters["pybind_name"] = exporter._pybind_name_from_node
+            env.filters["register_type"] = exporter._register_type_name
             env.filters["safe_id"] = exporter._sanitize_identifier
             env.filters["named_type"] = exporter._named_type_for_node
             env.filters["members"] = exporter._members_for_node

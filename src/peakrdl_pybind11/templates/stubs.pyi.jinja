@@ -269,7 +269,7 @@ class NodeBase:
     def offset(self) -> int: ...
 
 {% if nodes.flag_regs %}
-{% for reg in nodes.flag_regs %}
+{% for reg in nodes.reg_types if reg in nodes.flag_regs %}
 class {{ reg | pybind_name }}_f(RegisterIntFlag):
     """Flags for {{ reg.get_path() }}."""
     {% set members = reg | members %}
@@ -285,7 +285,7 @@ class {{ reg | pybind_name }}_f(RegisterIntFlag):
 {% endif %}
 
 {% if nodes.enum_regs %}
-{% for reg in nodes.enum_regs %}
+{% for reg in nodes.reg_types if reg in nodes.enum_regs %}
 class {{ reg | pybind_name }}_e(RegisterIntEnum):
     """Enum for {{ reg.get_path() }}."""
     {% set members = reg | members %}
@@ -303,7 +303,7 @@ class {{ reg | pybind_name }}_e(RegisterIntEnum):
 # Per-field RDL ``encode`` IntEnums (sketch §8.1). Emitted at module
 # scope so the per-field ``read()`` overloads below can reference them
 # directly.
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 {% for field in reg.fields() %}
 {% set encode_members = field | field_encode_members %}
 {% if encode_members %}
@@ -322,7 +322,7 @@ class {{ reg | pybind_name }}__{{ field.inst_name | safe_id }}_e(IntEnum):
 # module scope so each ``<reg>_t.write_fields`` can reference its own
 # ``Unpack[_<reg>_Fields]`` signature below.
 # __PEAKRDL_NATIVE_WRITE_FIELDS_STUBS__
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 {% set _reg_fields = reg.fields() | list %}
 {% if _reg_fields %}
 class _{{ reg | pybind_name }}_Fields(TypedDict, total=False):
@@ -334,14 +334,14 @@ class _{{ reg | pybind_name }}_Fields(TypedDict, total=False):
 {% endif %}
 {% endfor %}
 
-{% for reg in nodes.regs %}
+{% for reg in nodes.reg_types %}
 class {{ reg | pybind_name }}_t(RegisterBase):
     """Register: {{ reg.get_path() }}
     {% if reg.get_property('desc') %}
     {{ reg.get_property('desc') }}
     {% endif %}"""
 
-    def __init__(self, base_offset: int) -> None: ...
+    def __init__(self, name: str, base_offset: int, relative_offset: int, metadata_index: int) -> None: ...
 
     {% if reg in nodes.flag_regs %}
     {% set _reg_type = (reg | pybind_name) ~ '_f' %}
@@ -419,7 +419,7 @@ class {{ regfile | pybind_name }}_t(NodeBase):
 
     {% for child in regfile.children() %}
     {% if child.inst_name %}
-    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | pybind_name) ~ '_t')) %}
+    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | register_type) ~ '_t')) %}
     {{ child.inst_name | safe_id }}: {{ _child_type }}
     {% endif %}
     {% endfor %}
@@ -435,7 +435,7 @@ class {{ addrmap | pybind_name }}_t(NodeBase):
 
     {% for child in addrmap.children() %}
     {% if child.inst_name %}
-    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | pybind_name) ~ '_t')) %}
+    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | register_type) ~ '_t')) %}
     {{ child.inst_name | safe_id }}: {{ _child_type }}
     {% endif %}
     {% endfor %}
@@ -461,16 +461,16 @@ class {{ mem | pybind_name }}_t(NodeBase):
         ...
 
     @overload
-    def __getitem__(self, index: int) -> {{ entry_reg | pybind_name }}_t:
+    def __getitem__(self, index: int) -> {{ entry_reg | register_type }}_t:
         """Access memory entry by index"""
         ...
 
     @overload
-    def __getitem__(self, index: slice) -> list[{{ entry_reg | pybind_name }}_t]:
+    def __getitem__(self, index: slice) -> list[{{ entry_reg | register_type }}_t]:
         """Access memory entries by slice"""
         ...
 
-    def __iter__(self) -> Iterator[{{ entry_reg | pybind_name }}_t]:
+    def __iter__(self) -> Iterator[{{ entry_reg | register_type }}_t]:
         """Iterate over memory entries"""
         ...
 
@@ -488,6 +488,7 @@ class {{ mem | pybind_name }}_t(NodeBase):
 
 {% for array in nodes.arrays %}
 {% set _entry_name = array.node | pybind_name %}
+{% set _entry_t = (array.node | register_type) ~ '_t' %}
 {% set _dims = array.dimensions %}
 {% if _dims | length == 1 %}
 {# 1-D — outermost is the only class; value type is the entry type. #}
@@ -508,12 +509,12 @@ class {{ _entry_name }}_array_t(NodeBase):
         ...
 
     @overload
-    def __getitem__(self, index: int) -> {{ _entry_name }}_t: ...
+    def __getitem__(self, index: int) -> {{ _entry_t }}: ...
 
     @overload
-    def __getitem__(self, index: slice) -> list[{{ _entry_name }}_t]: ...
+    def __getitem__(self, index: slice) -> list[{{ _entry_t }}]: ...
 
-    def __iter__(self) -> Iterator[{{ _entry_name }}_t]: ...
+    def __iter__(self) -> Iterator[{{ _entry_t }}]: ...
 
     @property
     def shape(self) -> tuple[int, ...]: ...
@@ -541,12 +542,12 @@ class {{ _entry_name }}_inner_0_array_t(NodeBase):
     def __len__(self) -> int: ...
 
     @overload
-    def __getitem__(self, index: int) -> {{ _entry_name }}_t: ...
+    def __getitem__(self, index: int) -> {{ _entry_t }}: ...
 
     @overload
-    def __getitem__(self, index: slice) -> list[{{ _entry_name }}_t]: ...
+    def __getitem__(self, index: slice) -> list[{{ _entry_t }}]: ...
 
-    def __iter__(self) -> Iterator[{{ _entry_name }}_t]: ...
+    def __iter__(self) -> Iterator[{{ _entry_t }}]: ...
 
     @property
     def shape(self) -> tuple[int, ...]: ...
@@ -602,10 +603,10 @@ class {{ _entry_name }}_array_t(NodeBase):
     def __getitem__(self, index: slice) -> list[{{ _entry_name }}_inner_{{ _dims | length - 2 }}_array_t]: ...
 
     @overload
-    def __getitem__(self, index: tuple[{% for _d in _dims %}Annotated[int, Range(0, {{ _d - 1 }})]{% if not loop.last %}, {% endif %}{% endfor %}]) -> {{ _entry_name }}_t: ...
+    def __getitem__(self, index: tuple[{% for _d in _dims %}Annotated[int, Range(0, {{ _d - 1 }})]{% if not loop.last %}, {% endif %}{% endfor %}]) -> {{ _entry_t }}: ...
 
     @overload
-    def __getitem__(self, index: tuple[int, ...]) -> {{ _entry_name }}_t: ...
+    def __getitem__(self, index: tuple[int, ...]) -> {{ _entry_t }}: ...
 
     def __iter__(self) -> Iterator[{{ _entry_name }}_inner_{{ _dims | length - 2 }}_array_t]: ...
 
@@ -633,7 +634,7 @@ class {{ soc_name }}_t(NodeBase):
 
     {% for child in top_node.children() %}
     {% if child.inst_name %}
-    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | pybind_name) ~ '_t')) %}
+    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | register_type) ~ '_t')) %}
     {{ child.inst_name | safe_id }}: {{ _child_type }}
     {% endif %}
     {% endfor %}
@@ -693,7 +694,7 @@ class {{ named_type.python_name }}({{ '_NamedRegisterProtocol, Protocol' if name
     {% elif _children %}
     {% for child in _children %}
     {% if child.inst_name %}
-    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | pybind_name) ~ '_t')) %}
+    {% set _child_type = ((child | pybind_name) ~ '_array_t') if child.is_array else ((child | named_type) or ((child | register_type) ~ '_t')) %}
     @property
     def {{ child.inst_name | safe_id }}(self) -> {{ _child_type }}: ...
     {% endif %}

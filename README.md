@@ -114,13 +114,45 @@ peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --ge
 
 #### CLI options
 
+- `--backend auto|native|data` — default: `auto`. Uses the build-free data backend when distinct register paths exceed 5,000 (array elements are not counted: native code emits them once), including designs with memory windows. Otherwise generates native C++ bindings. The data backend supports memory index/slice I/O but not hierarchy-array slicing or the richer generated runtime. The choice depends only on the design, never on the host's `PATH`, and is printed to stderr. Explicit `native`/`data` bypass selection; the Python `Pybind11Exporter` API remains native.
+- `--auto-threshold COUNT` — configure the register-path cutoff for `auto`; `0` selects data for any map with registers. Counting does not expand arrays or memory words.
 - `--soc-name` — name of the generated SoC module (default: derived from input file)
 - `--top` — top-level address map node to export (default: top-level node)
-- `--gen-pyi` — generate `.pyi` stub files for type hints (enabled by default)
-- `--split-bindings COUNT` — split bindings into multiple files for parallel compilation when register count exceeds COUNT. Default: 100. Set to 0 to disable. Ignored when `--split-by-hierarchy` is used.
-- `--split-by-hierarchy` — split bindings by addrmap/regfile hierarchy instead of by register count. Keeps related registers together; recommended for designs with clear hierarchical structure.
+- `--output-profile full|compact|minimal` — native output selection. `full` preserves stubs, schema, alias/interrupt metadata and root mirrors; `compact` omits schema/root mirrors; `minimal` omits all optional artifacts. CLI flags override `[pybind11]` settings in `peakrdl.toml`.
+- `--gen-pyi` / `--no-gen-pyi`, `--gen-schema` / `--no-gen-schema`, `--gen-interrupts` / `--no-gen-interrupts`, `--gen-aliases` / `--no-gen-aliases`, `--root-mirror` / `--no-root-mirror` — override individual native profile defaults.
+- `--split-bindings COUNT` — split bindings into multiple files when the number of distinct structural register types exceeds COUNT. Default: 100. Set to 0 to disable. Ignored when `--split-by-hierarchy` is used.
+- `--split-by-hierarchy` — group each register type with its first addrmap/regfile instance for parallel compilation.
 
 For large register maps, compilation can be slow. PeakRDL-pybind11 emits CMake projects that compile split files in parallel and uses `-O1` even for debug builds to reduce template-heavy build times — see [`COMPILATION_OPTIMIZATIONS.md`](COMPILATION_OPTIMIZATIONS.md) for the full breakdown.
+
+Native output profiles and their artifact overrides are ignored when explicit or automatic backend selection chooses `data`; that backend always emits the same `registers.npz` database.
+
+The data backend needs no per-chip compile:
+
+```python
+from peakrdl_pybind11.datadriven import load
+from peakrdl_pybind11.masters import OpenOCDMaster
+
+soc = load("output_dir", master=OpenOCDMaster())
+values = soc.snapshot()  # policy-checked batched reads, in address order
+```
+
+Data-backend memory windows support `soc.ram[i]`, NumPy slices such as
+`soc.ram[0:4096]`, scalar/vector slice assignment, and `ram.read(start, count)` /
+`ram.write(values, start)`. Transfers use bounded `read_many`/`write_many` batches;
+word geometry and software read/write permissions come from the database.
+`soc.walk()` includes memory windows without reading their contents, and
+`soc.find(address)` returns the containing register or memory window.
+`soc.snapshot()` never dumps untyped memory contents unless `include_mem=True`
+is requested; declared registers inside a memory remain included.
+Signoff reports account for each memory window as explicitly unchecked, with a
+reason; they do not claim a full-memory reset or data-pattern test was performed.
+
+OpenOCD batches use one Tcl RPC with contiguous bursts; SSH batches stream one
+remote shell script per batch (`devmem` still runs once per register).
+Callback masters accept batch callbacks to avoid per-register dispatch.
+Transport semantics and round-trip counts are tested with fake transports;
+hardware latency/throughput verification is outside CI.
 
 ### Python API
 

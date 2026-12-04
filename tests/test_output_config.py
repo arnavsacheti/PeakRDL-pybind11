@@ -138,7 +138,7 @@ root_mirror = true
     monkeypatch.setattr(entrypoint._cli, "try_handle", lambda _options: False)
     monkeypatch.setattr(cli, "run_handlers", lambda _options: None)
 
-    options = _parser().parse_args(["--no-gen-pyi", "--strict-fields=false"])
+    options = _parser().parse_args(["--backend", "native", "--no-gen-pyi", "--strict-fields=false"])
     options.output = str(tmp_path / "out")
     plugin.do_export(SimpleNamespace(inst_name="output_soc"), options)
     assert calls[-1]["output_profile"] == "compact"
@@ -150,7 +150,7 @@ root_mirror = true
 
     # An explicit CLI profile replaces the TOML output selection as a unit;
     # an explicit artifact flag can then refine that CLI profile.
-    options = _parser().parse_args(["--output-profile", "minimal", "--gen-interrupts"])
+    options = _parser().parse_args(["--backend", "native", "--output-profile", "minimal", "--gen-interrupts"])
     options.output = str(tmp_path / "out2")
     plugin.do_export(SimpleNamespace(inst_name="output_soc"), options)
     assert calls[-1]["output_profile"] == "minimal"
@@ -254,6 +254,27 @@ def test_export_profile_manifests(tmp_path: Path, profile: str, present: set[str
     }.issubset(manifest)
     assert present.issubset(manifest)
     assert absent.isdisjoint(manifest)
+
+
+@pytest.mark.parametrize("profile", ["full", "compact", "minimal"])
+def test_data_backend_ignores_native_output_profiles(tmp_path: Path, profile: str) -> None:
+    from peakrdl_pybind11.datadriven import load
+    from peakrdl_pybind11.masters import MockMaster
+
+    top = _compile(tmp_path)
+    output = tmp_path / profile
+    options = _parser().parse_args(
+        ["--backend", "data", "--output-profile", profile, "--gen-schema", "--root-mirror"]
+    )
+    options.output = str(output)
+    Exporter().do_export(top, options)
+
+    assert _manifest(output) == {"registers.npz"}
+    soc = load(output, master=MockMaster())
+    soc.control.write(1)
+    assert soc.control.read() == 1
+    soc.control.enable.write(0)
+    assert soc.control.read() == 0
 
 
 def test_programmatic_overrides_and_output_config_object(tmp_path: Path) -> None:

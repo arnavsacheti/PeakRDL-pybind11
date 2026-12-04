@@ -44,6 +44,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from functools import wraps
 from typing import Any, cast
 
 from . import _registry
@@ -199,6 +200,7 @@ def _wrap_read(original_read: Callable[..., Any]) -> Callable[..., Any]:
     work) and is safe because :class:`RegisterValue` is immutable.
     """
 
+    @wraps(original_read)
     def read(self: Any, *, raw: bool = False) -> Any:
         if raw:
             # Escape hatch: never consult or populate the cache.
@@ -236,6 +238,7 @@ def _wrap_invalidating(original: Callable[..., Any]) -> Callable[..., Any]:
     write's effect is uncertain.
     """
 
+    @wraps(original)
     def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
         _clear_state(self)
         return original(self, *args, **kwargs)

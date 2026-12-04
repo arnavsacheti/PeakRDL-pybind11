@@ -53,11 +53,11 @@ Between v0.8.5 and v0.8.8, source output grows by just 0.87 KiB and the wheel by
 --------------------
 
 Release comparisons isolate fixed overhead with a tiny input.  This separate
-stress sweep measures the current exporter across the full range from 1,000
-registers / 5,000 fields through 100,001 registers / 500,005 fields.  Each
-register is unique, contains five fields, and occupies one contiguous 32-bit
-address slot; regfiles group 256 registers only to create realistic binding
-chunks.
+sweep measures 1,000 registers / 5,000 fields through 100,001 registers /
+500,005 fields.  Every instance has a distinct path and contiguous 32-bit
+address slot, but all instances share one structural register type containing
+five fields.  Regfiles group 256 instances; structural deduplication emits the
+register binding only in the group containing its first instance.
 
 .. figure:: _static/benchmarks/scale-envelope.svg
    :alt: Three line charts showing compile and export time, generation peak memory, and generated source size from one thousand through more than one hundred thousand registers.
@@ -66,28 +66,25 @@ chunks.
    Current-exporter scaling over the entire contiguous synthetic address region.
 
 The upper point validates every node and every address from ``0x0`` through
-``0x61a80`` before recording a result.  Compile and elaboration take 14.158
-seconds, export takes 37.729 seconds, and full-region validation takes 0.635
-seconds.  The export emits 391 binding chunks and 2,634,020,286 bytes
-(2.453 GiB) of source while the worker peaks at 8,008.094 MiB (7.820 GiB) RSS.
+``0x61a80`` before recording a result.  Compile and elaboration take 8.326
+seconds, export takes 13.577 seconds, and full-region validation takes 0.832
+seconds.  The export emits one register binding chunk and 1,039,456,707 bytes
+of source, including 30,038,434 bytes of C++.  The worker peaks at
+3,153.766 MiB RSS.  Parent classes and per-path metadata still grow with
+instance count; register and field class definitions are shared.
 
-Native compilation is already the limiting stage well below that envelope.  A
-clean 1,000-register / 5,000-field control build takes 104.487 seconds, peaks at
-4,462.703 MiB RSS, and produces a 7,745,184-byte (7.386 MiB) wheel from
-26,422,010 bytes of source, including 3,810,445 bytes of C++.  Relative to the
-previous checked result, build time fell from 420.981 to 104.487 seconds
-(75.18%), build peak RSS from 5,543.672 to 4,462.703 MiB (19.50%), wheel size
-from 12,338,130 to 7,745,184 bytes (37.23%), total source from 32,228,788 to
-26,422,010 bytes (18.02%), and C++ source from 8,672,155 to 3,810,445 bytes
-(56.06%).
+A clean 1,000-register / 5,000-field control wheel build takes 8.969 seconds,
+peaks at 556.562 MiB RSS, and produces a 343,277-byte wheel from 10,491,931
+bytes of source, including 351,890 bytes of C++.  Shared native base methods
+and structural register types both contribute to the compact generated C++.
+These observations use the current toolchain below, not the historical
+release-history toolchain.
 
-A 100k-register wheel build is therefore deliberately not launched as part of
-the checked-in sweep: its input alone is 2.453 GiB of generated C++ and Python
-source.  The benchmark keeps wheel building opt-in through
-``--build-max-registers`` so dedicated build hosts can extend that boundary
-without conflating an unmeasured value with the generation results.  A native
-read/write or transaction sweep across all 100k registers would require that
-same full build, so no 100k runtime latency is reported either.
+No 100k-register wheel build or native runtime sweep was performed.  Wheel
+building remains opt-in through ``--build-max-registers``; generated-source
+size is not a substitute for an observed wheel size, build time, or runtime
+latency.  Much of the full-profile footprint is offline schema data, which
+the compact profile can omit without changing the C++ inputs.
 
 Uneven field-distribution envelope
 ----------------------------------
@@ -124,21 +121,19 @@ width of regular fields, making the sweep useful for distinguishing the cost
 of a field-rich map from the cost of a sparse-looking bit layout.
 
 At 100,001 registers, ``word32`` contains 100,001 fields and emits
-915,002,710 bytes in 13.660 seconds while peaking at 3,437.266 MiB RSS.  The
+331,039,691 bytes in 6.187 seconds while peaking at 1,777.203 MiB RSS.  The
 two eight-flag profiles each contain 800,008 fields.  Packed flags emit
-4,030,934,597 bytes in 56.738 seconds and peak at 9,704.781 MiB; spread flags
-emit 4,037,434,662 bytes in 55.732 seconds and peak at 10,072.516 MiB.  Spread
-versus packed is therefore +0.16% source, -1.77% export time, and +3.79% peak
-RSS in this run.  Those small, mixed-direction differences should be read as
-similar cost, not evidence that either bit placement is intrinsically faster.
+1,583,470,598 bytes in 17.916 seconds and peak at 5,052.422 MiB; spread flags
+emit 1,587,470,663 bytes in 17.917 seconds and peak at 5,058.328 MiB.  Their
+similar measured cost does not establish that either bit placement is
+intrinsically faster.
 
-The sweep measures generated source directly, before native compilation.  It
-does not report a wheel or native runtime result at the 100k+ points: compiling
-the multi-gibibyte generated tree is a separate capacity experiment, and a
-missing wheel must not be interpreted as a zero-sized or successful build.
-As with the contiguous scale envelope, wheel builds stay opt-in on dedicated
-hosts; source, export time, and generation RSS remain the comparable
-checked-in observations.
+The sweep measures generated source before native compilation.  Every
+uniform profile shares one register type; the mixed profile shares three.
+Each profile emits one register binding chunk, while its validated instance
+and field totals remain unchanged.  No 100k wheel or native runtime result is
+reported.  Missing build measurements are not zero-sized or successful
+builds.
 
 The field-profile names are benchmark fixtures only.  They describe generated
 SystemRDL inputs and are not exporter CLI choices.  Output artifact selection
@@ -196,31 +191,30 @@ table.  Explicit CLI switches override these values for one invocation.
      - Compact
      - Minimal
    * - Total generated source
-     - 2,634,038,430 B
-     - 1,014,464,372 B (61.49% less)
-     - 692,540,222 B (73.71% less)
+     - 1,039,460,811 B
+     - 44,070,217 B
+     - 40,846,013 B
    * - Source export
-     - 49.167487 s
-     - 30.484684 s (38.00% less)
-     - 22.920405 s (53.38% less)
+     - 12.594114 s
+     - 6.707574 s
+     - 5.814581 s
    * - Generation peak RSS
-     - 7,996.094 MiB
-     - 5,834.719 MiB (27.03% less)
-     - 3,270.609 MiB (59.10% less)
+     - 3,612.766 MiB
+     - 1,824.781 MiB
+     - 1,817.016 MiB
    * - Package-text deflate proxy
-     - 16,357,327 B
-     - 10,942,958 B (33.10% less)
-     - 7,869,668 B (51.89% less)
+     - 6,503,725 B
+     - 1,089,562 B
+     - 813,751 B
 
-The C++ portion is fixed at exactly 376,237,731 bytes in all three profiles;
-the savings come from optional Python, schema, stub, and mirrored artifacts.
-The compressed package-text value is a deterministic deflate proxy for
-comparing emitted text, not a wheel size.  Peak RSS is the worker-process
-high-water mark through export; it is sampled before manifest inspection,
-deflate-proxy calculation, or an optional wheel build.  No 100k wheel was
-built.  Separately, shared native base-method compaction reduced the measured
-1,000-register C++ output from 8,672,155 to 3,810,445 bytes, a 56.1% reduction;
-that common saving applies before the output profiles select optional artifacts.
+The C++ portion is fixed at exactly 30,042,142 bytes in all three profiles;
+the additional savings come from optional Python, schema, stub, and mirrored
+artifacts.  The compressed package-text value is a deterministic deflate proxy,
+not a wheel size.  Peak RSS is the worker-process high-water mark through
+export, sampled before manifest inspection, deflate calculation, or an optional
+wheel build.  No 100k wheel was built.  These output profiles apply only to the
+native backend; explicit or automatic selection of the data backend always
+emits ``registers.npz`` and ignores native profile/artifact switches.
 
 Sparse 2 TiB address span
 -------------------------
@@ -238,26 +232,20 @@ endpoint, rather than inferring the span from the first and last nodes.
 
 At the upper point, only 400,004 bytes contain registers within a
 2,199,023,255,556-byte inclusive region: an address density of
-``1.819e-7``, or about ``0.0000182%``.  Compile and elaboration take 14.371
-seconds, full-address validation takes 0.664 seconds, and export takes 37.860
-seconds.  The worker peaks at 8,448.109 MiB (8.250 GiB) RSS and emits
-2,637,284,035 bytes (2.456 GiB) of source, including 376,768,256 bytes of C++,
-in the same 391 binding chunks.  The corresponding contiguous export takes
-37.729 seconds, peaks at 8,008.094 MiB (7.820 GiB), and emits 2,634,020,286
-bytes (2.453 GiB), including 376,223,493 bytes of C++.
+``1.819e-7``, or about ``0.0000182%``.  Compile and elaboration take 8.469
+seconds, full-address validation takes 0.847 seconds, and export takes 13.705
+seconds.  The worker peaks at 2,686.328 MiB RSS and emits 1,041,365,958 bytes
+of source, including 30,583,197 bytes of C++, in one register binding chunk.
+The contiguous export takes 13.577 seconds, peaks at 3,153.766 MiB, and emits
+1,039,456,707 bytes, including 30,038,434 bytes of C++.
 
-Sparse versus contiguous is +0.35% export time, +5.49% peak RSS, +0.124%
-total source, and +0.145% C++ source in this run.  The one-run timing and memory
-differences are not performance guarantees; the nearly identical emitted
-footprints show that neither memory nor output grows in proportion to the
-address holes.
-
-This result shows that generator cost follows populated node and field count,
-not the numeric address span.  Generated access paths use 64-bit addresses, so
-the 2 TiB endpoint is representable.  It does not imply that a contiguous 2 TiB
-``MmapMaster`` backing is practical or portable, nor does it supply native
-transaction latency at the 100k point: that measurement still requires the
-full multi-gibibyte source build described above.
+The similar emitted footprints show that output does not grow in proportion
+to address holes.  One-run timing and peak-memory differences are not
+performance guarantees.  Generator work follows populated nodes, field
+layouts and emitted metadata, rather than numeric address span.  Access paths
+use 64-bit addresses, so the 2 TiB endpoint is representable.  This does not
+imply that a contiguous 2 TiB ``MmapMaster`` backing is practical or portable,
+and no native transaction latency is reported at the 100k point.
 
 Methodology and reproduction
 ----------------------------
@@ -304,27 +292,27 @@ The benchmark code lives in the repository:
    * - Package-text deflate proxy
      - Level-9 deflate size of named text files inside the generated Python package.  It is deterministic comparison data and explicitly not a wheel size.
 
-The release-history, dense, and sparse measurements use an Apple M3 Max with
-macOS 26.6, CPython 3.13.2, Apple Clang, CMake 4.3.3, pybind11 3.0.4,
-scikit-build-core 0.10.7, and Ninja 1.13.  The field- and output-profile
-matrices are generation-only runs: their metadata records pybind11,
-scikit-build-core, and Ninja as unavailable because those native-build-only
-packages were not invoked and no wheels were built.
+The historical release series retains its original Apple M3 Max / macOS 26.6
+measurements.  The current dense, sparse, field-profile and output-profile
+series were regenerated on an Apple M3 Max with macOS 27.0.1, CPython 3.13.2,
+CMake 4.4.4, pybind11 3.1.0, scikit-build-core 1.1.2 and Ninja 1.13.2.
+Only the 1,000-register dense control includes a wheel build; the profile
+matrices are generation-only measurements even though build tools were
+installed.
 
-The dense, sparse, and field-profile envelope payloads record source commit
-``bdcf01747c57076130d7f365429cdbccb3a596d1``.  The refreshed output-profile
-payload records ``90c711ccf8658b6bd1aa65640e0cbb77ec34aaea``, which samples
-peak RSS before output analysis.  All four record ``git_dirty=false``; those
-retained commits contain the exact generator and benchmark code used for their
-measurements.  Recreate the JSON and SVGs with:
+Each payload records its checkout base in ``environment.commit`` and whether
+uncommitted source was included in ``environment.git_dirty``.  The refreshed
+envelopes record ``git_dirty=true`` for the merged generator candidate; they
+are not measurements of an immutable release tag.  Recreate the JSON and SVGs
+with:
 
 .. code-block:: console
 
    uv run --python 3.13 --group benchmark --with pybind11==3.0.4 \
      --with scikit-build-core==0.10.7 --with ninja \
      python benchmarks/collect_release_metrics.py
-   uv run --python 3.13 --group benchmark --with pybind11==3.0.4 \
-     --with scikit-build-core==0.10.7 --with ninja \
+   uv run --python 3.13 --group benchmark --with pybind11==3.1.0 \
+     --with scikit-build-core==1.1.2 --with ninja==1.13.2 \
      python benchmarks/benchmark_scale_envelope.py --build-max-registers 1000
    uv run python benchmarks/benchmark_scale_envelope.py \
      --sizes 1000 10000 100001 --max-address 0x200_0000_0000 \
