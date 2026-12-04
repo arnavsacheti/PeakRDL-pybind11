@@ -1,0 +1,46 @@
+{% include "master_abi.h" %}
+
+// This is the only bridge to package middleware. It deliberately shares no
+// C++ classes, STL containers, exceptions or pybind11 internals with the wheel.
+class CapsuleMaster : public Master {
+    py::object owner_, capsule_;
+    PeakRDlMasterV1 *api_;
+public:
+    explicit CapsuleMaster(py::object owner) : owner_(std::move(owner)),
+        capsule_(owner_.attr("__peakrdl_master_capsule__")()) {
+        api_ = static_cast<PeakRDlMasterV1 *>(PyCapsule_GetPointer(capsule_.ptr(), PEAKRDL_MASTER_CAPSULE));
+        if (!api_) throw py::error_already_set();
+        if (api_->abi_version != PEAKRDL_MASTER_ABI_VERSION)
+            throw py::value_error("unsupported PeakRDL master ABI version: " + std::to_string(api_->abi_version));
+        if (api_->struct_size < sizeof(PeakRDlMasterV1) || !api_->read || !api_->write ||
+            !api_->read_many || !api_->write_many || !api_->destroy)
+            throw py::value_error("incomplete PeakRDL master ABI v1 table");
+    }
+    uint64_t read(uint64_t address, size_t width) override {
+        uint64_t value;
+        if (api_->read(api_->ctx, address, width, &value)) throw py::error_already_set();
+        return value;
+    }
+    void write(uint64_t address, uint64_t value, size_t width) override {
+        if (api_->write(api_->ctx, address, value, width)) throw py::error_already_set();
+    }
+    std::vector<uint64_t> read_many(const std::vector<AccessOp>& ops) override {
+        std::vector<uint64_t> addresses, values(ops.size());
+        std::vector<size_t> widths;
+        addresses.reserve(ops.size()); widths.reserve(ops.size());
+        for (const auto &op : ops) { addresses.push_back(op.address); widths.push_back(op.width); }
+        if (api_->read_many(api_->ctx, addresses.data(), widths.data(), values.data(), ops.size()))
+            throw py::error_already_set();
+        return values;
+    }
+    void write_many(const std::vector<AccessOp>& ops) override {
+        std::vector<uint64_t> addresses, values;
+        std::vector<size_t> widths;
+        addresses.reserve(ops.size()); widths.reserve(ops.size()); values.reserve(ops.size());
+        for (const auto &op : ops) {
+            addresses.push_back(op.address); widths.push_back(op.width); values.push_back(op.value);
+        }
+        if (api_->write_many(api_->ctx, addresses.data(), widths.data(), values.data(), ops.size()))
+            throw py::error_already_set();
+    }
+};

@@ -401,6 +401,11 @@ def wrap_master(master_impl):
     Returns:
         Master: A wrapped master that can be attached to the SoC.
     """
+    if isinstance(master_impl, Master):
+        return master_impl
+    if hasattr(master_impl, "__peakrdl_master_capsule__"):
+        return CapsuleMaster(master_impl)
+
     class WrappedMaster(Master):
         def __init__(self):
             Master.__init__(self)
