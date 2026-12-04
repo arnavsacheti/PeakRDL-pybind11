@@ -154,8 +154,7 @@ class SSHMaster(MasterBase):
         output = self._run_remote_command("sh -s", script="\n".join(commands) + "\n")
         try:
             values = [
-                int(line, 16) if line.lower().startswith("0x") else int(line)
-                for line in output.splitlines()
+                int(line, 16) if line.lower().startswith("0x") else int(line) for line in output.splitlines()
             ]
             if len(values) != len(ops):
                 raise ValueError(f"expected {len(ops)} values, received {len(values)}")

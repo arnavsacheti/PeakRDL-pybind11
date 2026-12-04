@@ -18,23 +18,34 @@ from .udps import register_udps
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Derived SystemRDL reset/access signoff with closing evidence")
+    parser = argparse.ArgumentParser(
+        description="Derived SystemRDL reset/access signoff with closing evidence"
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--rdl", type=Path, nargs="+", help="SystemRDL source files (compiled in order)")
     source.add_argument("--db", type=Path, help="Build-free NPZ database or export directory")
     parser.add_argument("-I", "--include-dir", type=Path, action="append", default=[])
     parser.add_argument("-t", "--top", help="Top-level addrmap definition to elaborate")
     parser.add_argument(
-        "--declared-udps", action="store_true",
+        "--declared-udps",
+        action="store_true",
         help="Use signoff UDP declarations in the RDL instead of registering built-ins",
     )
     parser.add_argument("-o", "--output-dir", type=Path, required=True)
-    parser.add_argument("--master", default="sim", help="sim, or module:factory (a zero-argument Python factory)")
+    parser.add_argument(
+        "--master", default="sim", help="sim, or module:factory (a zero-argument Python factory)"
+    )
     parser.add_argument("--hardware", action="store_true", help="Use an explicitly selected user master")
-    parser.add_argument("--allow-writes", action="store_true", help="Permit destructive hardware write probes")
-    parser.add_argument("--destructive-reads", action="store_true", help="Opt in to rclr/rset tests, run last")
+    parser.add_argument(
+        "--allow-writes", action="store_true", help="Permit destructive hardware write probes"
+    )
+    parser.add_argument(
+        "--destructive-reads", action="store_true", help="Opt in to rclr/rset tests, run last"
+    )
     parser.add_argument("--no-side-effects", action="store_true", help="Forbid writes and destructive reads")
-    parser.add_argument("--power-domain", action="append", default=[], help="Enable this power domain (repeatable)")
+    parser.add_argument(
+        "--power-domain", action="append", default=[], help="Enable this power domain (repeatable)"
+    )
     parser.add_argument("--security-domain", action="append", default=[], help="Enable this security domain")
     parser.add_argument("--batch-size", type=int, default=65536)
     args = parser.parse_args(argv)
@@ -77,7 +88,11 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     result.write_reports(args.output_dir)
-    print(json.dumps({"coverage": {k: asdict(v) for k, v in result.coverage.items()}, "successful": result.successful}))
+    print(
+        json.dumps(
+            {"coverage": {k: asdict(v) for k, v in result.coverage.items()}, "successful": result.successful}
+        )
+    )
     return 0 if result.successful else 1
 
 

@@ -225,9 +225,7 @@ class AddressWindow:
     Windows may wrap another Router to compose per-die and per-block routing.
     """
 
-    def __init__(
-        self, master: MasterLike, *, base: int, size: int, target_base: int = 0
-    ) -> None:
+    def __init__(self, master: MasterLike, *, base: int, size: int, target_base: int = 0) -> None:
         self.master = master
         self.range = _Range(int(base), int(base) + int(size))
         self.offset = int(target_base) - int(base)
@@ -318,9 +316,7 @@ class Router:
 
         return self._attach_rule(master, where=where, soc=soc)
 
-    def attach_window(
-        self, master: MasterLike, *, base: int, size: int, target_base: int = 0
-    ) -> RoutingRule:
+    def attach_window(self, master: MasterLike, *, base: int, size: int, target_base: int = 0) -> RoutingRule:
         """Attach a die/window, translating system addresses to local addresses.
 
         For example, ``attach_window(die, base=0x1_0000_0000, size=0x10000)``
