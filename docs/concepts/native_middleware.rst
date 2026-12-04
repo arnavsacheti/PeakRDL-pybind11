@@ -42,6 +42,8 @@ Generated modules must be regenerated to gain the capsule adapter. With a new
 export, ``soc.attach_master(native_stack)`` and
 ``soc.attach_master(chip.wrap_master(native_stack))`` both use it. The data backend
 accepts the same stack directly, including ``load(path, master=stack)``.
+Generated SoCs also normalize plain Python masters and Routers through
+``wrap_master`` before attachment; only capsule-bearing masters use the native ABI.
 Generated native transports also export the same capsule, so
 ``NativeSimMaster(chip.MockMaster())`` stays native across both binaries; Python
 subclasses of the generated abstract ``Master`` still use their usual trampoline.
@@ -209,5 +211,5 @@ Reproduce with ``python benchmarks/bench_native_masters.py --number 10000 --repe
 Packaging CI builds platform wheels with cibuildwheel on Linux, Windows and macOS
 for CPython 3.10–3.14, and tests that they actually contain the extension. The source
 distribution remains the portable fallback for other platforms/architectures.
-The normal Ubuntu/Windows test matrix requires the extension; a separate compiler-
-free leg requires its absence and runs the same middleware behavior tests.
+The normal Ubuntu/Windows test matrix requires the extension; a separate
+extension-absent leg runs the same middleware behavior tests plus generated-module routing.

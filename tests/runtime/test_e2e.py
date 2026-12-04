@@ -724,8 +724,6 @@ class TestRouting:
         other = module.MockMaster()
         try:
             soc.attach_master(other, where="ram")
-        except TypeError:
-            pytest.xfail("attach_master(where=...) signature not aspirational on this build")
         finally:
             soc.attach_master(original_master)
 
