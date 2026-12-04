@@ -154,6 +154,33 @@ Callback masters accept batch callbacks to avoid per-register dispatch.
 Transport semantics and round-trip counts are tested with fake transports;
 hardware latency/throughput verification is outside CI.
 
+### Native middleware (opt in)
+
+The optional **prebuilt package extension** provides recording, replay,
+side-effect simulation, caching and observers for both backends without adding
+their implementations to per-chip builds:
+
+```python
+from peakrdl_pybind11.masters import (
+    NativeMockMaster, NativeSimMaster, NativeCachingLayer,
+    NativeRecordingMaster, native_available,
+)
+
+cache = NativeCachingLayer(NativeSimMaster(NativeMockMaster()))
+recording = NativeRecordingMaster(cache)
+soc.attach_master(recording)  # compiles metadata once, not on accesses
+cache.cache_for(soc.control, 0.05)
+```
+
+`native_available()` reports whether the optional extension was built. These
+opt-in names have Python fallbacks; existing `RecordingMaster`/`SimMaster` imports
+remain unchanged. Source installs without a compiler still work, or set
+`PEAKRDL_PYBIND11_NO_NATIVE=1` to omit the extension. Native virtual calls do not
+honor Python subclass overrides, and `.events` materializes a detached list.
+See [native middleware](docs/concepts/native_middleware.rst) for the stable capsule
+ABI, cache/observer contracts, build trade-offs and measured backend comparisons.
+
+
 ### Python API
 
 ```python

@@ -105,7 +105,7 @@ def test_replay_legacy_width_and_exhaustion(require_native):
         assert error.value.expected is None
 
 
-def test_native_optional_import_uses_original_masters(monkeypatch):
+def test_native_optional_import_uses_original_masters(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "peakrdl_pybind11._native", None)
     spec = importlib.util.spec_from_file_location(
         "peakrdl_pybind11.masters._fallback_native", native.__file__
@@ -118,6 +118,26 @@ def test_native_optional_import_uses_original_masters(monkeypatch):
     assert recorder.read(4, 2) == 0x3456
     assert fallback.NativeReplayMaster(recorder.events).events == recorder.events
     assert isinstance(recorder, RecordingMaster)
+    from peakrdl_pybind11.datadriven import build_database, create
+    from tests.test_native_simulation import compile_soc
+
+    sim = fallback.NativeSimMaster()
+    cache = fallback.NativeCachingLayer(sim)
+    chain = fallback.NativeObserverChain(cache)
+    record = fallback.NativeRecordingMaster(chain)
+    soc = create(build_database(compile_soc(tmp_path)), master=record)
+    with chain.observe() as scope:
+        soc.clear.write(3)
+        assert int(soc.clear.read(raw=True)) == 3
+        assert int(soc.clear.read(raw=True)) == 0
+    assert [event.value for event in scope.events] == [3, 3, 0]
+    assert [event.path for event in scope.events] == ["middleware_soc.clear"] * 3
+    replay = fallback.NativeReplayMaster(record)
+    replay.write(0, 3, 4)
+    assert replay.read(0, 4) == 3
+    assert replay.read(0, 4) == 0
+    record.clear()
+    assert record.events == []
 
 
 def bad_abi_owner():

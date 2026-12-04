@@ -30,6 +30,9 @@ jobs:
         run: |
           uv sync --group test --group benchmark
 
+      - name: Require compiled middleware
+        run: uv run python -c "from peakrdl_pybind11.masters import native_available; assert native_available()"
+
       - name: Run tests
         if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
         run: uv run pytest tests/ -v
@@ -50,3 +53,23 @@ jobs:
         with:
           file: ./coverage.xml
           fail_ci_if_error: false
+
+  fallback:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      PEAKRDL_PYBIND11_NO_NATIVE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.12'
+      - name: Install without the optional extension
+        run: uv sync --group test
+      - name: Require Python fallback
+        run: uv run python -c "from peakrdl_pybind11.masters import native_available; assert not native_available()"
+      - name: Exercise fallback behavior
+        run: |
+          uv run pytest tests/test_native_middleware.py tests/test_native_simulation.py \
+            tests/test_native_layers.py tests/runtime/test_sim_master.py -q

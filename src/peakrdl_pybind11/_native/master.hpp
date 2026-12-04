@@ -1,8 +1,12 @@
 #pragma once
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <algorithm>
 #include <chrono>
+#include <exception>
 #include <memory>
+#include <string>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 #include "../templates/master_abi.h"
@@ -14,14 +18,6 @@ inline double seconds() { return std::chrono::duration<double>(Clock::now().time
 inline uint64_t mask(size_t width) {
     if (width > 8) throw py::value_error("native masters support widths from 0 to 8 bytes");
     return width == 8 ? ~uint64_t(0) : (uint64_t(1) << (width * 8)) - 1;
-}
-struct Op { uint64_t address, value; size_t width; };
-inline std::vector<Op> operations(py::iterable input) {
-    std::vector<Op> out;
-    for (py::handle op : input)
-        out.push_back({py::cast<uint64_t>(op.attr("address")), py::cast<uint64_t>(op.attr("value")),
-                       py::cast<size_t>(op.attr("width"))});
-    return out;
 }
 class Master {
 public:
@@ -66,11 +62,13 @@ struct CapsuleState {
     }
 };
 inline py::capsule capsule(std::shared_ptr<Master> master) {
-    auto *state = new CapsuleState(std::move(master));
-    return py::capsule(&state->api, PEAKRDL_MASTER_CAPSULE, [](PyObject *obj) {
+    std::unique_ptr<CapsuleState> state(new CapsuleState(std::move(master)));
+    py::capsule result(&state->api, PEAKRDL_MASTER_CAPSULE, [](PyObject *obj) {
         auto *api = static_cast<PeakRDlMasterV1 *>(PyCapsule_GetPointer(obj, PEAKRDL_MASTER_CAPSULE));
         if (api) api->destroy(api->ctx);
     });
+    state.release();
+    return result;
 }
 inline PeakRDlMasterV1 *validate_capsule(py::handle cap) {
     auto *api = static_cast<PeakRDlMasterV1 *>(PyCapsule_GetPointer(cap.ptr(), PEAKRDL_MASTER_CAPSULE));
@@ -142,11 +140,11 @@ public:
     }
     void write(uint64_t a, uint64_t v, size_t w) override { memory[a] = v & mask(w); }
 };
-class Middleware : public Master {
+class MiddlewareMaster : public Master {
 public:
     std::shared_ptr<Master> inner;
     py::object owner;
-    explicit Middleware(py::object value) : inner(inner_master(value)), owner(std::move(value)) {}
+    explicit MiddlewareMaster(py::object value) : inner(inner_master(value)), owner(std::move(value)) {}
     virtual void before_read(uint64_t, size_t) {}
     virtual void after_read(uint64_t, uint64_t, size_t) {}
     virtual void before_write(uint64_t, uint64_t, size_t) {}
@@ -184,10 +182,10 @@ inline py::list event_list(const std::vector<Event> &events) {
     for (const auto &e : events) out.append(event_dict(e));
     return out;
 }
-class Recording : public Middleware {
+class Recording : public MiddlewareMaster {
     double start_ = seconds();
 public:
-    using Middleware::Middleware;
+    using MiddlewareMaster::MiddlewareMaster;
     std::vector<Event> events;
     void record(bool wr, uint64_t a, uint64_t v, size_t w) { events.push_back({wr, a, v, w, seconds() - start_, true, true}); }
     void after_read(uint64_t a, uint64_t v, size_t w) override { record(false, a, v, w); }

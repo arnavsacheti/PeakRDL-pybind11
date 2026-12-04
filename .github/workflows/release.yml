@@ -28,8 +28,9 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
-          name: dist-packages
+          pattern: dist-packages-*
           path: dist/
+          merge-multiple: true
       
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

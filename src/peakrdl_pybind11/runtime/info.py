@@ -615,6 +615,7 @@ else:
                     on_read=meta.get("on_read"),
                     on_write=meta.get("on_write"),
                     singlepulse=bool(meta.get("singlepulse", False)),
+                    is_volatile=bool(meta.get("is_volatile", False)),
                 )
             fields: dict[str, Info] = {}
             spec = meta.get("fields", {})
@@ -632,6 +633,7 @@ else:
                             on_read=fmeta.get("on_read"),
                             on_write=fmeta.get("on_write"),
                             singlepulse=bool(fmeta.get("singlepulse", False)),
+                            is_volatile=bool(fmeta.get("is_volatile", False)),
                         )
             address = instance_meta.get("address", 0)
             instance_offset = getattr(node_instance, "offset", None)
@@ -645,6 +647,8 @@ else:
                 regwidth=meta.get("regwidth"),
                 path=reg_path,
                 fields=fields,
+                is_volatile=any(f.is_volatile for f in fields.values()),
+                on_read=next((f.on_read for f in fields.values() if f.on_read is not None), None),
             )
         rdl_node = getattr(node_instance, "_rdl_node", None) or getattr(node_instance, "rdl_node", None)
         return from_rdl_node(rdl_node)
