@@ -12,7 +12,16 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from ._middleware import AttachMixin, PythonSimMaster
+from ._middleware import (
+    AttachMixin,
+    ObserverChain,
+    PythonCachingLayer,
+    PythonObserverChain,
+    PythonSimMaster,
+    blocked_cache_addresses,
+    cache_address,
+    register_paths,
+)
 from ._side_effect_model import build_models_for_soc
 from .mock import MockMaster
 from .recording_replay import RecordingMaster, ReplayMaster
@@ -34,9 +43,14 @@ def native_available() -> bool:
 if _extension is None:
     NativeMockMaster = MockMaster
     NativeSimMaster = PythonSimMaster
+    NativeCachingLayer = PythonCachingLayer
+    NativeObserverChain = PythonObserverChain
 
     class NativeRecordingMaster(AttachMixin, RecordingMaster):
         """Python fallback for the opt-in recorder."""
+
+        def clear(self) -> None:
+            self.events.clear()
 
     class NativeReplayMaster(ReplayMaster):
         """Python fallback accepting either a recorder or event sequence."""
@@ -99,9 +113,39 @@ else:
                 }
             )
 
+    class NativeCachingLayer(AttachMixin, _extension.NativeCachingLayer):
+        """Explicit cache windows; expiry and writes drop entries without renewal."""
+
+        def __init__(self, inner: Any, *, clock: Any = None) -> None:
+            super().__init__(inner, clock)
+
+        def attach_soc(self, soc: Any) -> None:
+            super().attach_soc(soc)
+            self._set_blocked(list(blocked_cache_addresses(soc)))
+
+        def cache_for(self, register: Any, seconds: float) -> None:
+            self._cache_for(cache_address(register), seconds)
+
+        def invalidate_cache(self, register: Any = None) -> None:
+            self._invalidate_cache(None if register is None else cache_address(register))
+
+    class NativeObserverChain(AttachMixin, _extension.NativeObserverChain):
+        """Native no-observer fast path, Python Event callbacks only on demand."""
+
+        observe = ObserverChain.observe
+
+        def __init__(self, inner: Any, *, path_resolver: Any = None, clock: Any = None) -> None:
+            super().__init__(inner, path_resolver, clock)
+
+        def attach_soc(self, soc: Any) -> None:
+            super().attach_soc(soc)
+            self._set_paths(register_paths(soc))
+
 
 __all__ = [
+    "NativeCachingLayer",
     "NativeMockMaster",
+    "NativeObserverChain",
     "NativeRecordingMaster",
     "NativeReplayMaster",
     "NativeSimMaster",

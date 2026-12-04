@@ -114,6 +114,7 @@ in one place -- is available as a single document.
    concepts/specialized
    concepts/signoff
    concepts/bus_layer
+   concepts/native_middleware
    concepts/wait_poll
    concepts/snapshots
    concepts/observers

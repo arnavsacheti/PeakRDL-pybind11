@@ -616,6 +616,7 @@ _FIELD_META: dict[type, dict] = {
         "on_read": {% if _onread is not none %}"{{ _onread.name }}"{% else %}None{% endif %},
         "on_write": {% if _onwrite is not none %}"{{ _onwrite.name }}"{% else %}None{% endif %},
         "singlepulse": {{ 'True' if field.get_property('singlepulse') else 'False' }},
+        "is_volatile": {{ 'True' if field.get_property('hwclr') or field.get_property('hwset') or field.get_property('sticky') or field.get_property('stickybit') or field.get_property('counter') else 'False' }},
     },
 {% endfor %}
 {% endfor %}
@@ -635,6 +636,7 @@ _REGISTER_FIELD_INFO: dict[type, dict[str, dict]] = {
             "on_read": {% if _onread is not none %}"{{ _onread.name }}"{% else %}None{% endif %},
             "on_write": {% if _onwrite is not none %}"{{ _onwrite.name }}"{% else %}None{% endif %},
             "singlepulse": {{ 'True' if field.get_property('singlepulse') else 'False' }},
+            "is_volatile": {{ 'True' if field.get_property('hwclr') or field.get_property('hwset') or field.get_property('sticky') or field.get_property('stickybit') or field.get_property('counter') else 'False' }},
         },
         {% endfor %}
     },

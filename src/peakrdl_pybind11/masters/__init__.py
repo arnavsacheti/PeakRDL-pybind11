@@ -7,7 +7,9 @@ from .callback import CallbackMaster
 from .mock import MockMaster
 from .mock_extensions import MockMasterEx
 from .native import (
+    NativeCachingLayer,
     NativeMockMaster,
+    NativeObserverChain,
     NativeRecordingMaster,
     NativeReplayMaster,
     NativeSimMaster,
@@ -30,7 +32,9 @@ __all__ = [
     "MasterBase",
     "MockMaster",
     "MockMasterEx",
+    "NativeCachingLayer",
     "NativeMockMaster",
+    "NativeObserverChain",
     "NativeRecordingMaster",
     "NativeReplayMaster",
     "NativeSimMaster",

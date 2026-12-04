@@ -37,10 +37,10 @@ struct RegisterModel {
         return value & ~pulse_mask;
     }
 };
-class Sim : public Middleware {
+class Sim : public MiddlewareMaster {
     std::unordered_map<uint64_t, RegisterModel> models_;
 public:
-    using Middleware::Middleware;
+    using MiddlewareMaster::MiddlewareMaster;
     void set_models(py::dict models) {
         std::unordered_map<uint64_t, RegisterModel> replacement;
         for (auto entry : models) {
