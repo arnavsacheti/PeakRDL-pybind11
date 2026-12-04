@@ -162,8 +162,11 @@ their implementations to per-chip builds:
 
 ```python
 from peakrdl_pybind11.masters import (
-    NativeMockMaster, NativeSimMaster, NativeCachingLayer,
-    NativeRecordingMaster, native_available,
+    NativeMockMaster,
+    NativeSimMaster,
+    NativeCachingLayer,
+    NativeRecordingMaster,
+    native_available,
 )
 
 cache = NativeCachingLayer(NativeSimMaster(NativeMockMaster()))
