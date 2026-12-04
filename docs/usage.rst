@@ -65,7 +65,9 @@ Signoff reports include each memory window as explicitly ``unchecked`` with a
 reason: no full-memory reset or data-pattern oracle is derived. Declared
 registers within a memory still receive their normal register/field checks.
 
-Native-generation options below do not apply to the data backend.
+Native-generation options below, including output profiles and their artifact
+overrides, are ignored when explicit or automatic backend selection chooses
+``data``; its output remains ``registers.npz``.
 
 ``--soc-name``
    Name of the generated SoC module. Defaults to a name derived from the input
@@ -75,6 +77,20 @@ Native-generation options below do not apply to the data backend.
    Top-level RDL ``addrmap`` node to export. Defaults to the top-level node of
    the elaborated tree. Use this to export a sub-tree of a larger design.
 
+``--output-profile full|compact|minimal``
+   Select native optional artifacts. ``full`` preserves stubs, schema,
+   alias/interrupt metadata and root mirrors. ``compact`` omits schema and
+   root mirrors; ``minimal`` omits all optional artifacts. The same profile
+   can be set with ``output_profile`` in ``[pybind11]`` in ``peakrdl.toml``.
+   Explicit CLI switches take precedence over TOML configuration.
+
+``--gen-schema`` / ``--no-gen-schema`` and other artifact overrides
+   Override a profile with ``--gen-pyi`` / ``--no-gen-pyi``,
+   ``--gen-interrupts`` / ``--no-gen-interrupts``,
+   ``--gen-aliases`` / ``--no-gen-aliases``, or
+   ``--root-mirror`` / ``--no-root-mirror``. These select emitted artifacts,
+   not register layout or runtime I/O semantics.
+
 ``--gen-pyi``
    Generate ``.pyi`` stub files. Stubs declare every node, every enum, every
    field as a typed surface — IDE autocomplete and ``mypy``/``pyright`` see
@@ -83,15 +99,14 @@ Native-generation options below do not apply to the data backend.
 
 ``--split-bindings COUNT``
    Split bindings into multiple ``.cpp`` files for parallel compilation when
-   the register count exceeds ``COUNT`` (default ``100``, ``0`` disables the
-   split). Large designs benefit from this because pybind11 binding files are
-   compile-time-heavy.
+   the number of distinct structural register types exceeds ``COUNT``
+   (default ``100``, ``0`` disables the split). Register instances with the
+   same fields, access, documentation and enum/flag layout share native types.
 
 ``--split-by-hierarchy``
-   Split bindings along ``addrmap``/``regfile`` boundaries instead of by raw
-   register count. Recommended for designs that have a clean structural
-   hierarchy — files line up with the RDL tree, which makes incremental
-   rebuilds cheaper.
+   Group each shared register type with the hierarchy containing its first
+   instance. Parent classes remain path-specific; repeated instances do not
+   create additional register binding chunks.
 
 ``--strict-fields=false``
    Build-time opt-out that allows bare attribute assignment such as

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "peakrdl-pybind11"
-version = "0.8.5"
+version = "0.8.8"
 description = "Export SystemRDL to PyBind11 modules for Python-based hardware testing"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -43,7 +43,7 @@ test = [
     "pytest >= 7.4.4",
     "pytest-cov >= 4.1.0",
 ]
-tools = ["ruff >= 0.14.0"]
+tools = ["ruff >= 0.15.22", "ty >= 0.0.69", "pyrefly >= 1.1.1"]
 
 [project.urls]
 Homepage = "https://github.com/arnavsacheti/PeakRDL-pybind11"
@@ -60,6 +60,9 @@ peakrdl_pybind11 = ["templates/*.jinja", "templates/**/*.jinja"]
 [tool.pytest.ini_options]
 markers = [
     "integration: tests that build a generated SoC module via cmake (slow; needs a C++ toolchain)",
+    "scaling: exporter scaling and region-coverage tests",
+    "slow: tests that perform expensive generation or native builds",
+    "stress: multi-GiB stress tests that require explicit opt-in",
 ]
 
 # ---------------------- RUFF ----------------------

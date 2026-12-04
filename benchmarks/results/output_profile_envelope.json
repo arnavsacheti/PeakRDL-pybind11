@@ -1,0 +1,663 @@
+{
+  "schema_version": 2,
+  "kind": "output-profile-matrix",
+  "collected_at": "2026-12-04T06:46:47.186404+00:00",
+  "benchmark": {
+    "sizes": [
+      1000,
+      10000,
+      100001
+    ],
+    "field_profile": {
+      "id": "nibbles5",
+      "label": "five 4-bit fields (baseline)",
+      "cycle": [
+        "nibbles5"
+      ],
+      "layouts": [
+        {
+          "id": "nibbles5",
+          "label": "five packed 4-bit fields",
+          "fields": [
+            {
+              "name": "f0",
+              "lsb": 0,
+              "width": 4
+            },
+            {
+              "name": "f1",
+              "lsb": 4,
+              "width": 4
+            },
+            {
+              "name": "f2",
+              "lsb": 8,
+              "width": 4
+            },
+            {
+              "name": "f3",
+              "lsb": 12,
+              "width": 4
+            },
+            {
+              "name": "f4",
+              "lsb": 16,
+              "width": 4
+            }
+          ]
+        }
+      ]
+    },
+    "registers_per_block": 256,
+    "build_max_registers": 0,
+    "build_wheels_enabled": false,
+    "profiles": [
+      {
+        "id": "full",
+        "effective_output_config": {
+          "gen_pyi": true,
+          "gen_schema": true,
+          "gen_interrupts": true,
+          "gen_aliases": true,
+          "root_mirror": true
+        }
+      },
+      {
+        "id": "compact",
+        "effective_output_config": {
+          "gen_pyi": true,
+          "gen_schema": false,
+          "gen_interrupts": true,
+          "gen_aliases": true,
+          "root_mirror": false
+        }
+      },
+      {
+        "id": "minimal",
+        "effective_output_config": {
+          "gen_pyi": false,
+          "gen_schema": false,
+          "gen_interrupts": false,
+          "gen_aliases": false,
+          "root_mirror": false
+        }
+      }
+    ],
+    "package_text_deflate_metric": "package_text_deflate_bytes_proxy: deflate-compressed package text; not a wheel size",
+    "generation_peak_rss_metric": "peak_rss_mib: process peak RSS sampled immediately after export and before output metrics or an optional wheel build",
+    "shape_sha256": "522fcf5b0fce1ccbff38f417c36f2fc81e78bc816a323c99e2f7449e7bf5520f"
+  },
+  "environment": {
+    "system": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cpu": "Apple M3 Max",
+    "python": "3.13.2",
+    "compiler": "Clang 19.1.6 ",
+    "cmake": "cmake version 4.4.4",
+    "pybind11": "3.1.0",
+    "scikit_build_core": "1.1.2",
+    "ninja": "1.13.2.git.kitware.jobserver-pipe-1",
+    "commit": "baedbd9375eea4813a4de5e2dbc05e4783d93ced",
+    "git_dirty": true
+  },
+  "series": [
+    {
+      "profile": "full",
+      "effective_output_config": {
+        "gen_pyi": true,
+        "gen_schema": true,
+        "gen_interrupts": true,
+        "gen_aliases": true,
+        "root_mirror": true
+      },
+      "points": [
+        {
+          "registers": 1000,
+          "fields": 5000,
+          "first_address": 0,
+          "last_address": 3996,
+          "region_bytes": 4000,
+          "occupied_bytes": 4000,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 1000
+          },
+          "field_bits": 20000,
+          "total_bytes": 10492552,
+          "cpp_bytes": 352115,
+          "python_bytes": 326502,
+          "package_bytes": 5068283,
+          "root_mirror_bytes": 5068283,
+          "schema_bytes": 9810064,
+          "stub_bytes": 92250,
+          "total_files": 15,
+          "cpp_files": 3,
+          "python_files": 8,
+          "package_files": 5,
+          "root_mirror_files": 5,
+          "schema_files": 2,
+          "stub_files": 2,
+          "package_text_deflate_bytes_proxy": 75926,
+          "profile": "full",
+          "effective_output_config": {
+            "gen_pyi": true,
+            "gen_schema": true,
+            "gen_interrupts": true,
+            "gen_aliases": true,
+            "root_mirror": true
+          },
+          "rdl_bytes": 45173,
+          "rdl_write_s": 0.0005502499989233911,
+          "compile_s": 0.07116908399621025,
+          "validate_s": 0.007320457953028381,
+          "export_s": 0.18443162500625476,
+          "peak_rss_mib": 78.59375,
+          "manifest": [
+            "CMakeLists.txt",
+            "__init__.py",
+            "__init__.pyi",
+            "aliases.py",
+            "interrupts_detected.py",
+            "output_profile_1000/__init__.py",
+            "output_profile_1000/__init__.pyi",
+            "output_profile_1000/aliases.py",
+            "output_profile_1000/interrupts_detected.py",
+            "output_profile_1000/schema.json",
+            "output_profile_1000_bindings.cpp",
+            "output_profile_1000_bindings_0.cpp",
+            "output_profile_1000_descriptors.hpp",
+            "pyproject.toml",
+            "schema.json"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        },
+        {
+          "registers": 10000,
+          "fields": 50000,
+          "first_address": 0,
+          "last_address": 39996,
+          "region_bytes": 40000,
+          "occupied_bytes": 40000,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 10000
+          },
+          "field_bits": 200000,
+          "total_bytes": 103994977,
+          "cpp_bytes": 3043836,
+          "python_bytes": 2830756,
+          "package_bytes": 50473624,
+          "root_mirror_bytes": 50473624,
+          "schema_bytes": 98116492,
+          "stub_bytes": 670492,
+          "total_files": 15,
+          "cpp_files": 3,
+          "python_files": 8,
+          "package_files": 5,
+          "root_mirror_files": 5,
+          "schema_files": 2,
+          "stub_files": 2,
+          "package_text_deflate_bytes_proxy": 661698,
+          "profile": "full",
+          "effective_output_config": {
+            "gen_pyi": true,
+            "gen_schema": true,
+            "gen_interrupts": true,
+            "gen_aliases": true,
+            "root_mirror": true
+          },
+          "rdl_bytes": 449321,
+          "rdl_write_s": 0.0037558749900199473,
+          "compile_s": 0.6984979170374572,
+          "validate_s": 0.08719104196643457,
+          "export_s": 1.182458041002974,
+          "peak_rss_mib": 395.859375,
+          "manifest": [
+            "CMakeLists.txt",
+            "__init__.py",
+            "__init__.pyi",
+            "aliases.py",
+            "interrupts_detected.py",
+            "output_profile_10000/__init__.py",
+            "output_profile_10000/__init__.pyi",
+            "output_profile_10000/aliases.py",
+            "output_profile_10000/interrupts_detected.py",
+            "output_profile_10000/schema.json",
+            "output_profile_10000_bindings.cpp",
+            "output_profile_10000_bindings_0.cpp",
+            "output_profile_10000_descriptors.hpp",
+            "pyproject.toml",
+            "schema.json"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        },
+        {
+          "registers": 100001,
+          "fields": 500005,
+          "first_address": 0,
+          "last_address": 400000,
+          "region_bytes": 400004,
+          "occupied_bytes": 400004,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 100001
+          },
+          "field_bits": 2000020,
+          "total_bytes": 1039460811,
+          "cpp_bytes": 30042142,
+          "python_bytes": 28048320,
+          "package_bytes": 504707377,
+          "root_mirror_bytes": 504707377,
+          "schema_bytes": 981366434,
+          "stub_bytes": 6447826,
+          "total_files": 15,
+          "cpp_files": 3,
+          "python_files": 8,
+          "package_files": 5,
+          "root_mirror_files": 5,
+          "schema_files": 2,
+          "stub_files": 2,
+          "package_text_deflate_bytes_proxy": 6503725,
+          "profile": "full",
+          "effective_output_config": {
+            "gen_pyi": true,
+            "gen_schema": true,
+            "gen_interrupts": true,
+            "gen_aliases": true,
+            "root_mirror": true
+          },
+          "rdl_bytes": 4490870,
+          "rdl_write_s": 0.03663129196502268,
+          "compile_s": 8.087581458035856,
+          "validate_s": 0.8163503329851665,
+          "export_s": 12.59411391604226,
+          "peak_rss_mib": 3612.765625,
+          "manifest": [
+            "CMakeLists.txt",
+            "__init__.py",
+            "__init__.pyi",
+            "aliases.py",
+            "interrupts_detected.py",
+            "output_profile_100001/__init__.py",
+            "output_profile_100001/__init__.pyi",
+            "output_profile_100001/aliases.py",
+            "output_profile_100001/interrupts_detected.py",
+            "output_profile_100001/schema.json",
+            "output_profile_100001_bindings.cpp",
+            "output_profile_100001_bindings_0.cpp",
+            "output_profile_100001_descriptors.hpp",
+            "pyproject.toml",
+            "schema.json"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        }
+      ]
+    },
+    {
+      "profile": "compact",
+      "effective_output_config": {
+        "gen_pyi": true,
+        "gen_schema": false,
+        "gen_interrupts": true,
+        "gen_aliases": true,
+        "root_mirror": false
+      },
+      "points": [
+        {
+          "registers": 1000,
+          "fields": 5000,
+          "first_address": 0,
+          "last_address": 3996,
+          "region_bytes": 4000,
+          "occupied_bytes": 4000,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 1000
+          },
+          "field_bits": 20000,
+          "total_bytes": 519237,
+          "cpp_bytes": 352115,
+          "python_bytes": 163251,
+          "package_bytes": 163251,
+          "root_mirror_bytes": 0,
+          "schema_bytes": 0,
+          "stub_bytes": 46125,
+          "total_files": 9,
+          "cpp_files": 3,
+          "python_files": 4,
+          "package_files": 4,
+          "root_mirror_files": 0,
+          "schema_files": 0,
+          "stub_files": 1,
+          "package_text_deflate_bytes_proxy": 19971,
+          "profile": "compact",
+          "effective_output_config": {
+            "gen_pyi": true,
+            "gen_schema": false,
+            "gen_interrupts": true,
+            "gen_aliases": true,
+            "root_mirror": false
+          },
+          "rdl_bytes": 45173,
+          "rdl_write_s": 0.0005846659769304097,
+          "compile_s": 0.07102358399424702,
+          "validate_s": 0.007208915951196104,
+          "export_s": 0.11876649997429922,
+          "peak_rss_mib": 62.5625,
+          "manifest": [
+            "CMakeLists.txt",
+            "output_profile_1000/__init__.py",
+            "output_profile_1000/__init__.pyi",
+            "output_profile_1000/aliases.py",
+            "output_profile_1000/interrupts_detected.py",
+            "output_profile_1000_bindings.cpp",
+            "output_profile_1000_bindings_0.cpp",
+            "output_profile_1000_descriptors.hpp",
+            "pyproject.toml"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        },
+        {
+          "registers": 10000,
+          "fields": 50000,
+          "first_address": 0,
+          "last_address": 39996,
+          "region_bytes": 40000,
+          "occupied_bytes": 40000,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 10000
+          },
+          "field_bits": 200000,
+          "total_bytes": 4463107,
+          "cpp_bytes": 3043836,
+          "python_bytes": 1415378,
+          "package_bytes": 1415378,
+          "root_mirror_bytes": 0,
+          "schema_bytes": 0,
+          "stub_bytes": 335246,
+          "total_files": 9,
+          "cpp_files": 3,
+          "python_files": 4,
+          "package_files": 4,
+          "root_mirror_files": 0,
+          "schema_files": 0,
+          "stub_files": 1,
+          "package_text_deflate_bytes_proxy": 118397,
+          "profile": "compact",
+          "effective_output_config": {
+            "gen_pyi": true,
+            "gen_schema": false,
+            "gen_interrupts": true,
+            "gen_aliases": true,
+            "root_mirror": false
+          },
+          "rdl_bytes": 449321,
+          "rdl_write_s": 0.0040821669972501695,
+          "compile_s": 0.7006382500403561,
+          "validate_s": 0.09148529201047495,
+          "export_s": 0.6170815830118954,
+          "peak_rss_mib": 223.265625,
+          "manifest": [
+            "CMakeLists.txt",
+            "output_profile_10000/__init__.py",
+            "output_profile_10000/__init__.pyi",
+            "output_profile_10000/aliases.py",
+            "output_profile_10000/interrupts_detected.py",
+            "output_profile_10000_bindings.cpp",
+            "output_profile_10000_bindings_0.cpp",
+            "output_profile_10000_descriptors.hpp",
+            "pyproject.toml"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        },
+        {
+          "registers": 100001,
+          "fields": 500005,
+          "first_address": 0,
+          "last_address": 400000,
+          "region_bytes": 400004,
+          "occupied_bytes": 400004,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 100001
+          },
+          "field_bits": 2000020,
+          "total_bytes": 44070217,
+          "cpp_bytes": 30042142,
+          "python_bytes": 14024160,
+          "package_bytes": 14024160,
+          "root_mirror_bytes": 0,
+          "schema_bytes": 0,
+          "stub_bytes": 3223913,
+          "total_files": 9,
+          "cpp_files": 3,
+          "python_files": 4,
+          "package_files": 4,
+          "root_mirror_files": 0,
+          "schema_files": 0,
+          "stub_files": 1,
+          "package_text_deflate_bytes_proxy": 1089562,
+          "profile": "compact",
+          "effective_output_config": {
+            "gen_pyi": true,
+            "gen_schema": false,
+            "gen_interrupts": true,
+            "gen_aliases": true,
+            "root_mirror": false
+          },
+          "rdl_bytes": 4490870,
+          "rdl_write_s": 0.036544458009302616,
+          "compile_s": 8.206837792007718,
+          "validate_s": 0.8433011660235934,
+          "export_s": 6.707574457977898,
+          "peak_rss_mib": 1824.78125,
+          "manifest": [
+            "CMakeLists.txt",
+            "output_profile_100001/__init__.py",
+            "output_profile_100001/__init__.pyi",
+            "output_profile_100001/aliases.py",
+            "output_profile_100001/interrupts_detected.py",
+            "output_profile_100001_bindings.cpp",
+            "output_profile_100001_bindings_0.cpp",
+            "output_profile_100001_descriptors.hpp",
+            "pyproject.toml"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        }
+      ]
+    },
+    {
+      "profile": "minimal",
+      "effective_output_config": {
+        "gen_pyi": false,
+        "gen_schema": false,
+        "gen_interrupts": false,
+        "gen_aliases": false,
+        "root_mirror": false
+      },
+      "points": [
+        {
+          "registers": 1000,
+          "fields": 5000,
+          "first_address": 0,
+          "last_address": 3996,
+          "region_bytes": 4000,
+          "occupied_bytes": 4000,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 1000
+          },
+          "field_bits": 20000,
+          "total_bytes": 472821,
+          "cpp_bytes": 352115,
+          "python_bytes": 116835,
+          "package_bytes": 116835,
+          "root_mirror_bytes": 0,
+          "schema_bytes": 0,
+          "stub_bytes": 0,
+          "total_files": 6,
+          "cpp_files": 3,
+          "python_files": 1,
+          "package_files": 1,
+          "root_mirror_files": 0,
+          "schema_files": 0,
+          "stub_files": 0,
+          "package_text_deflate_bytes_proxy": 12880,
+          "profile": "minimal",
+          "effective_output_config": {
+            "gen_pyi": false,
+            "gen_schema": false,
+            "gen_interrupts": false,
+            "gen_aliases": false,
+            "root_mirror": false
+          },
+          "rdl_bytes": 45173,
+          "rdl_write_s": 0.0005453750491142273,
+          "compile_s": 0.07316799997352064,
+          "validate_s": 0.007850041962228715,
+          "export_s": 0.09782266698312014,
+          "peak_rss_mib": 62.140625,
+          "manifest": [
+            "CMakeLists.txt",
+            "output_profile_1000/__init__.py",
+            "output_profile_1000_bindings.cpp",
+            "output_profile_1000_bindings_0.cpp",
+            "output_profile_1000_descriptors.hpp",
+            "pyproject.toml"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        },
+        {
+          "registers": 10000,
+          "fields": 50000,
+          "first_address": 0,
+          "last_address": 39996,
+          "region_bytes": 40000,
+          "occupied_bytes": 40000,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 10000
+          },
+          "field_bits": 200000,
+          "total_bytes": 4127570,
+          "cpp_bytes": 3043836,
+          "python_bytes": 1079841,
+          "package_bytes": 1079841,
+          "root_mirror_bytes": 0,
+          "schema_bytes": 0,
+          "stub_bytes": 0,
+          "total_files": 6,
+          "cpp_files": 3,
+          "python_files": 1,
+          "package_files": 1,
+          "root_mirror_files": 0,
+          "schema_files": 0,
+          "stub_files": 0,
+          "package_text_deflate_bytes_proxy": 86493,
+          "profile": "minimal",
+          "effective_output_config": {
+            "gen_pyi": false,
+            "gen_schema": false,
+            "gen_interrupts": false,
+            "gen_aliases": false,
+            "root_mirror": false
+          },
+          "rdl_bytes": 449321,
+          "rdl_write_s": 0.004000333021394908,
+          "compile_s": 0.7066025840467773,
+          "validate_s": 0.08986487501533702,
+          "export_s": 0.5559045419795439,
+          "peak_rss_mib": 222.078125,
+          "manifest": [
+            "CMakeLists.txt",
+            "output_profile_10000/__init__.py",
+            "output_profile_10000_bindings.cpp",
+            "output_profile_10000_bindings_0.cpp",
+            "output_profile_10000_descriptors.hpp",
+            "pyproject.toml"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        },
+        {
+          "registers": 100001,
+          "fields": 500005,
+          "first_address": 0,
+          "last_address": 400000,
+          "region_bytes": 400004,
+          "occupied_bytes": 400004,
+          "address_density": 1.0,
+          "field_profile": "nibbles5",
+          "layout_counts": {
+            "nibbles5": 100001
+          },
+          "field_bits": 2000020,
+          "total_bytes": 40846013,
+          "cpp_bytes": 30042142,
+          "python_bytes": 10799956,
+          "package_bytes": 10799956,
+          "root_mirror_bytes": 0,
+          "schema_bytes": 0,
+          "stub_bytes": 0,
+          "total_files": 6,
+          "cpp_files": 3,
+          "python_files": 1,
+          "package_files": 1,
+          "root_mirror_files": 0,
+          "schema_files": 0,
+          "stub_files": 0,
+          "package_text_deflate_bytes_proxy": 813751,
+          "profile": "minimal",
+          "effective_output_config": {
+            "gen_pyi": false,
+            "gen_schema": false,
+            "gen_interrupts": false,
+            "gen_aliases": false,
+            "root_mirror": false
+          },
+          "rdl_bytes": 4490870,
+          "rdl_write_s": 0.03737866703886539,
+          "compile_s": 8.048670042015146,
+          "validate_s": 0.8199180000228807,
+          "export_s": 5.814580999955069,
+          "peak_rss_mib": 1817.015625,
+          "manifest": [
+            "CMakeLists.txt",
+            "output_profile_100001/__init__.py",
+            "output_profile_100001_bindings.cpp",
+            "output_profile_100001_bindings_0.cpp",
+            "output_profile_100001_descriptors.hpp",
+            "pyproject.toml"
+          ],
+          "build_s": null,
+          "build_peak_rss_mib": null,
+          "wheel_bytes": null
+        }
+      ]
+    }
+  ]
+}
