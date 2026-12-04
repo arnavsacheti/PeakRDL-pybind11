@@ -325,7 +325,7 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
                 master = py::cast(new CapsuleMaster(master), py::return_value_policy::take_ownership);
             self.cast<{{ soc_name }}_t&>().attach_master(master.cast<Master*>());
             self.attr("_peakrdl_master_owner") = master;
-        }, py::keep_alive<1, 2>(), py::arg("master"), "Attach a generated Master or package native middleware")
+        }, py::keep_alive<1, 2>(), py::arg("master"), "Attach a generated, native or Python master")
         .def("transaction", &{{ soc_name }}_t::transaction,
              "Open a cross-register write-batching transaction")
         {% for child in top_node.children() %}

@@ -218,3 +218,49 @@ def test_observer_can_replace_attached_master_during_read(chip):
     assert int(soc.w1s.read(raw=True)) == 17
     assert int(soc.w1s.read(raw=True)) == 0
     observers.clear()
+
+
+def test_plain_python_transport_attaches_without_explicit_wrapping(chip):
+    from peakrdl_pybind11.masters import MockMaster
+
+    transport = MockMaster()
+    soc = chip.create()
+    soc.attach_master(transport)
+    soc.w1c.write(0x12)
+    soc.w1s.write(0x34)
+    assert int(soc.w1c.read(raw=True)) == 0x12
+    assert int(soc.w1s.read(raw=True)) == 0x34
+    assert transport.memory == {4: 0x12, 8: 0x34}
+
+
+def test_python_router_attachment_preserves_region_dispatch(chip):
+    from peakrdl_pybind11.masters import MockMaster
+    from peakrdl_pybind11.runtime.routing import Router
+
+    first, second = MockMaster(), MockMaster()
+    soc = chip.create()
+    router = Router()
+    router.attach_master(first, where=(0, 8))
+    router.attach_master(second, where=(8, 16))
+    soc.attach_master(router)
+    soc.w1c.write(0x12)
+    soc.w1s.write(0x34)
+    assert int(soc.w1c.read(raw=True)) == 0x12
+    assert int(soc.w1s.read(raw=True)) == 0x34
+    assert first.memory == {4: 0x12}
+    assert second.memory == {8: 0x34}
+
+
+def test_routed_attachment_wraps_python_router_with_native_extension_present(chip):
+    from peakrdl_pybind11.masters import MockMaster
+
+    first, second = MockMaster(), MockMaster()
+    soc = chip.create()
+    soc.attach_master(first, where=(0, 8))
+    soc.attach_master(second, where=(8, 16))
+    soc.w1c.write(0x12)
+    soc.w1s.write(0x34)
+    assert int(soc.w1c.read(raw=True)) == 0x12
+    assert int(soc.w1s.read(raw=True)) == 0x34
+    assert first.memory == {4: 0x12}
+    assert second.memory == {8: 0x34}

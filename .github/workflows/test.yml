@@ -72,4 +72,5 @@ jobs:
       - name: Exercise fallback behavior
         run: |
           uv run pytest tests/test_native_middleware.py tests/test_native_simulation.py \
-            tests/test_native_layers.py tests/runtime/test_sim_master.py -q
+            tests/test_native_layers.py tests/runtime/test_sim_master.py \
+            tests/runtime/test_e2e.py::TestRouting::test_attach_master_with_where -q
