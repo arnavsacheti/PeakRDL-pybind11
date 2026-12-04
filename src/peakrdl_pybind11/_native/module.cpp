@@ -1,4 +1,5 @@
 #include "master.hpp"
+#include "sim.hpp"
 
 using namespace peakrdl;
 
@@ -43,4 +44,7 @@ PYBIND11_MODULE(_native, m) {
         .def(py::init<py::object, bool>(), py::arg("events"), py::arg("strict") = true)
         .def_readwrite("strict", &Replay::strict)
         .def_property_readonly("events", [](Replay &self) { return event_list(self.events); });
+    py::class_<Sim, Middleware, std::shared_ptr<Sim>>(m, "NativeSimMaster")
+        .def(py::init<py::object>(), py::arg("inner"))
+        .def("_set_models", &Sim::set_models);
 }
