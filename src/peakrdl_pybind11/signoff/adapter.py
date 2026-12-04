@@ -67,12 +67,11 @@ Policy = tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
 
 def _inherit(database: RegisterDatabase, type_id: int, policy: Policy) -> Policy:
     annotations = database.type_metadata[type_id].get("signoff", {})
-    return tuple(
+    power, security, skip = (
         tuple(sorted(set(previous) | ({str(annotations[name])} if name in annotations else set())))
-        for previous, name in zip(
-            policy, ("power_domain", "security_domain", "signoff_skip"), strict=True
-        )
+        for previous, name in zip(policy, ("power_domain", "security_domain", "signoff_skip"), strict=True)
     )
+    return power, security, skip
 
 
 class SignoffAdapter:
@@ -134,8 +133,7 @@ class SignoffAdapter:
                 count = math.prod(database.dimensions(edge))
                 if count != 1:
                     addresses = (
-                        np.arange(count, dtype=np.uint64)[:, None] * int(edge["stride"])
-                        + addresses[None, :]
+                        np.arange(count, dtype=np.uint64)[:, None] * int(edge["stride"]) + addresses[None, :]
                     ).reshape(-1)
                     ids = np.tile(ids, count)
                 parts.append((addresses + int(edge["offset"]), ids))
@@ -159,7 +157,9 @@ class SignoffAdapter:
         grouped = np.argsort(self.group_ids, kind="stable")
         boundaries = np.cumsum(np.bincount(self.group_ids, minlength=len(self.groups)))[:-1]
         self.indices = list(np.split(grouped, boundaries)) if self.groups else []
-        self.group_offsets = np.empty(len(addresses), dtype=np.uint32 if len(addresses) < 2**32 else np.uint64)
+        self.group_offsets = np.empty(
+            len(addresses), dtype=np.uint32 if len(addresses) < 2**32 else np.uint64
+        )
         for indices in self.indices:
             self.group_offsets[indices] = np.arange(len(indices), dtype=self.group_offsets.dtype)
 

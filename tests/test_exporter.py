@@ -3,9 +3,11 @@ Basic tests for PeakRDL-pybind11 exporter
 """
 
 import ast
+import json
 import os
 import re
 import tempfile
+from pathlib import Path
 
 import pytest
 from systemrdl import RDLCompiler
@@ -684,6 +686,27 @@ addrmap hierarchical_soc {
 
         # Per-axis tight tuple overload: 2 axes -> Range(0, 1) and Range(0, 3).
         assert "tuple[Annotated[int, Range(0, 1)], Annotated[int, Range(0, 3)]]" in rendered
+
+    def test_schema_preserves_register_and_field_udps(self, tmp_path: Path) -> None:
+        source = tmp_path / "udps.rdl"
+        source.write_text("""
+            property chip_tag { type=string; component=reg; };
+            property safe_read { type=boolean; component=field; };
+            addrmap udp_soc {
+                reg {
+                    chip_tag="control";
+                    field {sw=rw; hw=r; safe_read=true;} value[31:0];
+                } ctrl;
+            };
+        """)
+        compiler = RDLCompiler()
+        compiler.compile_file(str(source))
+        output = tmp_path / "generated"
+        Pybind11Exporter().export(compiler.elaborate().top, output, soc_name="udp_soc")
+        schema = json.loads((output / "schema.json").read_text())
+        register = schema["soc"]["children"][0]
+        assert register["udps"] == {"chip_tag": "control"}
+        assert register["fields"][0]["udps"] == {"safe_read": True}
 
     @staticmethod
     def _write_rdl(content):

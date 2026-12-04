@@ -65,7 +65,9 @@ class Coverage:
 
 
 def _coverage(counts: np.ndarray, total: int) -> Coverage:
-    return Coverage(total, int(counts[PASSED]), int(counts[FAILED]), int(counts[SKIPPED]), int(counts[UNCHECKED]))
+    return Coverage(
+        total, int(counts[PASSED]), int(counts[FAILED]), int(counts[SKIPPED]), int(counts[UNCHECKED])
+    )
 
 
 def _source_git_revision(sources: dict[str, str]) -> str | None:
@@ -114,9 +116,7 @@ class SignoffResult:
         register_counts, field_counts = np.zeros(5, dtype=np.int64), np.zeros(5, dtype=np.int64)
         if len(self.groups) != len(self.adapter.groups):
             raise AccountingError("Result group count differs from the database")
-        for spec, indices, result in zip(
-            self.adapter.groups, self.adapter.indices, self.groups, strict=True
-        ):
+        for spec, indices, result in zip(self.adapter.groups, self.adapter.indices, self.groups, strict=True):
             if len(result.register_statuses) != len(indices):
                 raise AccountingError("Register result count differs from the database")
             if len(result.reset) != len(spec.fields) or len(result.access) != len(spec.fields):
@@ -172,7 +172,7 @@ class SignoffResult:
             group_id = int(self.adapter.group_ids[index])
             spec, result = self.adapter.groups[group_id], self.groups[group_id]
             offset = int(self.adapter.group_offsets[index])
-            fields = []
+            fields: list[dict[str, object]] = []
             for f, field_spec in enumerate(spec.fields):
                 reset, access = result.reset[f].record(offset), result.access[f].record(offset)
                 status = STATUS_NAMES[
@@ -244,10 +244,12 @@ class SignoffResult:
         with json_path.open("w", encoding="utf-8") as js, xml_path.open("w", encoding="utf-8") as xml:
             js.write(json.dumps(header, separators=(",", ":"))[:-1] + ',"results":[')
             xml.write('<?xml version="1.0" encoding="utf-8"?>\n')
-            xml.write(f'<testsuite name="SystemRDL signoff" tests="{total}" failures="{failed}" skipped="{skipped}">')
+            xml.write(
+                f'<testsuite name="SystemRDL signoff" tests="{total}" failures="{failed}" skipped="{skipped}">'
+            )
             xml.write("<properties>")
             for name, value in self.revision.items():
-                xml.write(f'<property name={quoteattr(name)} value={quoteattr(json.dumps(value))}/>')
+                xml.write(f"<property name={quoteattr(name)} value={quoteattr(json.dumps(value))}/>")
             xml.write("</properties>")
             seen = 0
             for record in self.records():
@@ -255,16 +257,16 @@ class SignoffResult:
                     js.write(",")
                 js.write(json.dumps(record, separators=(",", ":")))
                 xml.write(
-                    f'<testcase classname={quoteattr(str(record["kind"]))} '
-                    f'name={quoteattr(str(record["path"]))}>'
+                    f"<testcase classname={quoteattr(str(record['kind']))} "
+                    f"name={quoteattr(str(record['path']))}>"
                     f'<properties><property name="absolute_address" value="{record["address"]:#x}"/>'
                     f'<property name="status" value={quoteattr(str(record["status"]))}/></properties>'
                 )
                 status, reason = record["status"], str(record["reason"])
                 if status == "failed":
-                    xml.write(f'<failure message={quoteattr(reason)}>{escape(json.dumps(record))}</failure>')
+                    xml.write(f"<failure message={quoteattr(reason)}>{escape(json.dumps(record))}</failure>")
                 elif status in ("skipped", "unchecked"):
-                    xml.write(f'<skipped type={quoteattr(str(status))} message={quoteattr(reason)}/>')
+                    xml.write(f"<skipped type={quoteattr(str(status))} message={quoteattr(reason)}/>")
                 xml.write("</testcase>")
                 seen += 1
             if seen != total:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, fields
 
 import numpy as np
 
@@ -88,9 +88,7 @@ def _after_read(group: GroupSpec, values: np.ndarray) -> np.ndarray:
     return (values & (((1 << (group.width * 8)) - 1) ^ clear)) | set_bits
 
 
-def _expected_write(
-    group: GroupSpec, current: np.ndarray, payload: np.ndarray, phase: int
-) -> np.ndarray:
+def _expected_write(group: GroupSpec, current: np.ndarray, payload: np.ndarray, phase: int) -> np.ndarray:
     """Reference equations, independent of the simulator implementation."""
     expected = current.copy()
     full_mask = (1 << (group.width * 8)) - 1
@@ -150,8 +148,10 @@ def run(
         existing = getattr(master, "layout", None)
         adapter = (
             existing
-            if isinstance(existing, SignoffAdapter) and existing.database is database
-            and existing.master is master and existing.batch_size == config.batch_size
+            if isinstance(existing, SignoffAdapter)
+            and existing.database is database
+            and existing.master is master
+            and existing.batch_size == config.batch_size
             else SignoffAdapter(database, master, batch_size=config.batch_size)
         )
     results = [
@@ -237,7 +237,8 @@ def run(
             i: np.zeros(len(indices), dtype=bool)
             for i, field in enumerate(group.fields)
             if field.on_write in ("woclr", "wzc", "wclr", "woset", "wzs", "wset")
-            and field.access & READ and field.access & WRITE
+            and field.access & READ
+            and field.access & WRITE
         }
 
         def prove_reads(before: np.ndarray) -> None:
@@ -272,8 +273,10 @@ def run(
             write_blockers.append("unobservable write-only sibling cannot be safely preserved")
         if not writes_allowed or write_blockers:
             reason = (
-                "no_side_effects forbids write probes" if config.no_side_effects
-                else "; ".join(write_blockers) if write_blockers
+                "no_side_effects forbids write probes"
+                if config.no_side_effects
+                else "; ".join(write_blockers)
+                if write_blockers
                 else "hardware write probes require allow_writes"
             )
             for check in result.access:
@@ -288,7 +291,12 @@ def run(
         full_mask = (1 << (group.width * 8)) - 1
         declared = sum(f.mask for f in group.fields)
         reserved = initial & (full_mask ^ declared)
-        patterns = (initial ^ declared, reserved, reserved | declared, reserved | (declared & (full_mask // 3)))
+        patterns = (
+            initial ^ declared,
+            reserved,
+            reserved | declared,
+            reserved | (declared & (full_mask // 3)),
+        )
         for phase, payload in enumerate(patterns):
             for i, proven in write_proven.items():
                 field = group.fields[i]
@@ -335,7 +343,9 @@ def run(
             result.register_statuses = np.maximum.reduce(
                 [result.field_statuses(i) for i in range(len(group.fields))]
             )
-    serialized_config = asdict(config)
-    for key in ("power_domains", "security_domains"):
-        serialized_config[key] = sorted(serialized_config[key])
+    serialized_config: dict[str, object] = {
+        field.name: getattr(config, field.name) for field in fields(config)
+    }
+    serialized_config["power_domains"] = sorted(config.power_domains)
+    serialized_config["security_domains"] = sorted(config.security_domains)
     return SignoffResult(adapter, results, serialized_config)

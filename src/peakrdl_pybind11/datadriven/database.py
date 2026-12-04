@@ -167,7 +167,11 @@ class RegisterDatabase:
                     widths, ids = np.tile(widths, n), np.tile(ids, n)
                 parts.append((addr + int(edge["offset"]), widths, ids))
             if parts:
-                result = tuple(np.concatenate([part[i] for part in parts]) for i in range(3))
+                result = (
+                    np.concatenate([part[0] for part in parts]),
+                    np.concatenate([part[1] for part in parts]),
+                    np.concatenate([part[2] for part in parts]),
+                )
             else:
                 result = (
                     np.empty(0, dtype=np.uint64),
@@ -216,6 +220,7 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
     structural key also merges equivalent independent definitions.
     """
     from systemrdl.node import AddressableNode, FieldNode, MemNode, RegNode, RootNode
+    from systemrdl.source_ref import FileSourceRef
 
     top = root.top if isinstance(root, RootNode) else root
     types: list[tuple] = []
@@ -237,7 +242,7 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
     def visit(node: Node) -> int:
         refs = (node.inst.inst_src_ref, node.inst.def_src_ref, *node.inst.property_src_ref.values())
         for ref in refs:
-            if ref is not None and ref.path:
+            if isinstance(ref, FileSourceRef) and ref.path:
                 source_paths.add(ref.path)
         identity = node.get_global_type_name()
         if identity is not None:

@@ -380,7 +380,11 @@ class Pybind11Exporter:
         self.env.filters["enum_member"] = self._enum_member_name
         self.env.filters["register_type"] = self._register_type_name
         self.env.filters["register_index"] = self._register_index
-        self.env.tests["register"] = lambda node: isinstance(node, RegNode)
+
+        def is_register(value: object) -> bool:
+            return isinstance(value, RegNode)
+
+        self.env.tests["register"] = is_register
         self.env.filters["cpp_string"] = self._cpp_string_escape
         # ``repr`` produces a properly-quoted, escape-safe Python literal
         # for any value — used by the signals block in ``runtime.py.jinja``
