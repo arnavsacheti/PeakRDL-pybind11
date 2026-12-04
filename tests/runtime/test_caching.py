@@ -427,6 +427,35 @@ class TestLayering:
         assert master.reads == 2
         assert int(again) == 0xAA
 
+    def test_reapplying_layers_preserves_raw_reads_and_cache_invalidation(
+        self, master: _RecordingMaster
+    ) -> None:
+        from peakrdl_pybind11.runtime.values import RegisterValue
+
+        cls = _make_register_class(name="ctrl", path="soc.ctrl")
+        _attach_caching(cls, with_default_shim=True)
+        _attach_caching(cls, with_default_shim=True)
+        reg = cls(master)
+        reg.cache_for(10.0)
+        master.next_value = 0xAA
+        first = reg.read()
+        assert isinstance(first, RegisterValue)
+        assert master.reads == 1
+
+        master.next_value = 0xBB
+        raw = reg.read(raw=True)
+        assert type(raw) is int
+        assert raw == 0xBB
+        assert master.reads == 2
+        assert reg.read() is first
+
+        reg.write(0xCC)
+        master.next_value = 0xCC
+        fresh = reg.read()
+        assert isinstance(fresh, RegisterValue)
+        assert int(fresh) == 0xCC
+        assert master.reads == 3
+
 
 # ---------------------------------------------------------------------------
 # Registry wiring
