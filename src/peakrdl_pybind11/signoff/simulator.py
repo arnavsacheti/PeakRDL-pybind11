@@ -143,7 +143,9 @@ class PolicySimulator(MasterBase):
 
     def write(self, address: int, value: int, width: int) -> None:
         self.write_many_numpy(
-            np.array([address], dtype=np.uint64), np.array([value], dtype=self.values.dtype), np.array([width])
+            np.array([address], dtype=np.uint64),
+            np.array([value], dtype=self.values.dtype),
+            np.array([width]),
         )
 
     def read_many(self, ops: Sequence[AccessOp]) -> list[int]:
