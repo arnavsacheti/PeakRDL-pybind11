@@ -92,8 +92,9 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
         .def("__repr__", &Master::__repr__)
         .def("__str__", &Master::__repr__);
 
-    py::class_<CapsuleMaster, Master>(m, "CapsuleMaster")
-        .def(py::init<py::object>(), py::arg("master"));
+    py::class_<CapsuleMaster, Master>(m, "CapsuleMaster", py::module_local())
+        .def(py::init<py::object>(), py::arg("master"))
+        .def("attach_soc", &CapsuleMaster::attach_soc);
 
     // Native C++ MockMaster: no Python in the read/write hot path. Fastest
     // option for tests, fixtures, and benchmarks where the storage is just

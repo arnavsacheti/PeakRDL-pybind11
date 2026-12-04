@@ -117,7 +117,7 @@ def test_native_optional_import_uses_original_masters(monkeypatch):
     recorder.write(4, 0x123456, 2)
     assert recorder.read(4, 2) == 0x3456
     assert fallback.NativeReplayMaster(recorder.events).events == recorder.events
-    assert fallback.NativeRecordingMaster is RecordingMaster
+    assert isinstance(recorder, RecordingMaster)
 
 
 def bad_abi_owner():

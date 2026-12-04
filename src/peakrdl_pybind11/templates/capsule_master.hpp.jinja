@@ -2,6 +2,7 @@
 
 // This is the only bridge to package middleware. It deliberately shares no
 // C++ classes, STL containers, exceptions or pybind11 internals with the wheel.
+namespace {{ soc_name }} {
 class CapsuleMaster : public Master {
     py::object owner_, capsule_;
     PeakRDlMasterV1 *api_;
@@ -15,6 +16,9 @@ public:
         if (api_->struct_size < sizeof(PeakRDlMasterV1) || !api_->read || !api_->write ||
             !api_->read_many || !api_->write_many || !api_->destroy)
             throw py::value_error("incomplete PeakRDL master ABI v1 table");
+    }
+    void attach_soc(py::object soc) {
+        if (py::hasattr(owner_, "attach_soc")) owner_.attr("attach_soc")(soc);
     }
     uint64_t read(uint64_t address, size_t width) override {
         uint64_t value;
@@ -44,3 +48,4 @@ public:
             throw py::error_already_set();
     }
 };
+} // namespace {{ soc_name }}
