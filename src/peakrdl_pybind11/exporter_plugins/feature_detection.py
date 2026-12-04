@@ -36,7 +36,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from systemrdl.node import (
     AddressableNode,
@@ -381,20 +381,10 @@ def _to_jsonable(value: Any) -> Any:
 
 def _udp_dict(node: Node) -> dict[str, Any]:
     """Dump every UDP attached to ``node`` as JSON-friendly values."""
-    udps: dict[str, Any] = {}
-    # The systemrdl public API exposes user-defined properties via the
-    # node's ``list_properties(only_udp=True)``; fall back gracefully for
-    # older versions.
-    list_props = getattr(node, "list_properties", None)
-    if not callable(list_props):
-        return udps
-    try:
-        names = cast(Iterable[str], list_props(only_udp=True))
-    except TypeError:  # pragma: no cover - older systemrdl versions
-        names = ()
-    for name in names:
-        udps[name] = _safe_property(node, name)
-    return udps
+    return {
+        name: _safe_property(node, name)
+        for name in node.list_properties(include_native=False, include_udp=True)
+    }
 
 
 def _field_to_dict(field_node: FieldNode) -> dict[str, Any]:

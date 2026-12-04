@@ -7,6 +7,7 @@ import operator
 from collections.abc import Iterator, Sequence
 from enum import IntEnum
 from pathlib import Path
+from typing import cast, overload
 
 import numpy as np
 
@@ -41,8 +42,7 @@ class _Type:
         self.field_meta: dict[str, dict] = {}
         self.normal_mask = self.write_only_mask = self.zero_neutral = self.unneutral = 0
         if self.kind == REGISTER:
-            self._index_children(context)
-            for name, edge in self.children.items():
+            for name, edge in self._index_children(context).items():
                 field = context.type(int(edge["type"]))
                 self.fields[name] = field
                 self.field_meta[name] = {
@@ -66,15 +66,18 @@ class _Type:
                 elif field.on_write in ("wclr", "wset", "wuser"):
                     self.unneutral |= mask
 
-    def _index_children(self, context: _Context) -> None:
-        if self.children is None:
+    def _index_children(self, context: _Context) -> dict[str, np.void]:
+        children = self.children
+        if children is None:
             db = context.database
-            self.children = {db.strings[int(e["name"])]: e for e in db.child_rows(self.id)}
+            children = {db.strings[int(e["name"])]: e for e in db.child_rows(self.id)}
+            self.children = children
+        return children
 
     def child(self, context: _Context, name: str) -> np.void:
-        self._index_children(context)
+        children = self._index_children(context)
         try:
-            return self.children[name]
+            return children[name]
         except KeyError:
             raise AttributeError(name) from None
 
@@ -147,10 +150,13 @@ class Node:
     def __getattr__(self, name: str) -> Node | NodeArray:
         return self._child(name, self._type.child(self._context, name))
 
-    def __getitem__(self, name: str) -> Node | NodeArray:
+    def __getitem__(self, name: str, /) -> Node | NodeArray:
         return self._child(name, self._type.child(self._context, name))
 
-    def __iter__(self) -> Iterator[Node | NodeArray]:
+    def __iter__(self) -> Iterator[Node | NodeArray | int]:
+        return self._iter_children()
+
+    def _iter_children(self) -> Iterator[Node | NodeArray]:
         db = self.database
         for edge in db.child_rows(self._type.id):
             yield self._child(db.strings[int(edge["name"])], edge, cache=False)
@@ -181,7 +187,7 @@ class Node:
                 yield self
         elif include_containers:
             yield self
-        for child in Node.__iter__(self):
+        for child in self._iter_children():
             yield from child.walk(
                 include_fields=include_fields,
                 include_containers=include_containers,
@@ -208,16 +214,19 @@ class Node:
         if kind == FIELD:
             return fallback
         dimensions = db.dimensions(edge)
+        name = db.strings[int(edge["name"])]
         if dimensions:
             index, inside = divmod(offset, int(edge["stride"]))
             if index >= math.prod(dimensions) or inside >= int(db.types[int(edge["type"])]["size"]):
                 return fallback
-        elif offset >= int(db.types[int(edge["type"])]["size"]):
-            return fallback
-        child = self._child(db.strings[int(edge["name"])], edge)
-        if dimensions:
-            indices = np.unravel_index(index, dimensions)
-            child = child[tuple(int(i) for i in indices)]
+            array = cast(NodeArray, self._child(name, edge))
+            indices = tuple(int(i) for i in np.unravel_index(index, dimensions))
+            # All dimensions are supplied, so this is an element, not a subarray.
+            child = cast(Node, array[indices])
+        else:
+            if offset >= int(db.types[int(edge["type"])]["size"]):
+                return fallback
+            child = cast(Node, self._child(name, edge))
         found = child.find(address)
         return fallback if found is None else found
 
@@ -372,9 +381,10 @@ class NodeArray:
         if isinstance(index, tuple):
             if not index or len(index) > len(self.shape):
                 raise IndexError(index)
-            child = self
+            child: Node | NodeArray = self
             for part in index:
-                child = child._element(part)
+                # The rank check ensures every intermediate proxy is an array.
+                child = cast(NodeArray, child)._element(part)
             return child
         return self._element(index)
 
@@ -420,7 +430,8 @@ class Memory(Node):
         super().__init__(context, type_id, name, address, path, parent)
         self.size = self.size_bytes = int(self._type.row["size"])
         self.width = self.memwidth = self.word_width = self._type.width
-        self.entries = self.mementries = self.depth = self._type.metadata.get("entries")
+        entries: int | None = self._type.metadata.get("entries")
+        self.entries = self.mementries = self.depth = entries
         self.base_address = address
         self.is_readable = bool(self._type.access & READ)
         self.is_writable = bool(self._type.access & WRITE)
@@ -431,30 +442,31 @@ class Memory(Node):
             object if self.width > 64 else f"u{next(w for w in (1, 2, 4, 8) if w * 8 >= self.width)}"
         )
 
-    def _require_geometry(self) -> None:
-        if not self.width or self.entries is None:
+    def _require_geometry(self) -> int:
+        entries = self.entries
+        if not self.width or entries is None:
             raise NotSupportedError(
                 f"{self.path}: legacy database lacks memory geometry/access policy; re-export the RDL"
             )
+        return entries
 
     def __len__(self) -> int:
-        self._require_geometry()
-        return self.entries
+        return self._require_geometry()
 
     def _index(self, index: int) -> int:
-        self._require_geometry()
+        entries = self._require_geometry()
         index = operator.index(index)
         if index < 0:
-            index += self.entries
-        if not 0 <= index < self.entries:
+            index += entries
+        if not 0 <= index < entries:
             raise IndexError(f"{self.path}: memory index {index} out of range")
         return index
 
     def _range(self, start: int, count: int | None) -> tuple[int, int]:
-        self._require_geometry()
+        entries = self._require_geometry()
         start = operator.index(start)
-        count = self.entries - start if count is None else operator.index(count)
-        if start < 0 or count < 0 or start > self.entries or count > self.entries - start:
+        count = entries - start if count is None else operator.index(count)
+        if start < 0 or count < 0 or start > entries or count > entries - start:
             raise IndexError(f"{self.path}: memory range ({start}, {count}) out of bounds")
         return start, count
 
@@ -469,7 +481,16 @@ class Memory(Node):
         if not (self.is_writable if write else self.is_readable):
             raise AccessError(self.path, self._type.metadata["sw"])
 
-    def __getitem__(self, index: int | slice | str) -> int | np.ndarray | Node | NodeArray:
+    @overload
+    def __getitem__(self, index: str, /) -> Node | NodeArray: ...
+
+    @overload
+    def __getitem__(self, index: slice, /) -> np.ndarray: ...
+
+    @overload
+    def __getitem__(self, index: int, /) -> int: ...
+
+    def __getitem__(self, index: int | slice | str, /) -> int | np.ndarray | Node | NodeArray:
         if isinstance(index, str):
             return super().__getitem__(index)
         if isinstance(index, slice):
@@ -485,14 +506,20 @@ class Memory(Node):
             & self._mask
         )
 
-    def __setitem__(self, index: int | slice, value: int | Sequence[int] | np.ndarray) -> None:
+    @overload
+    def __setitem__(self, index: int, value: int, /) -> None: ...
+
+    @overload
+    def __setitem__(self, index: slice, value: int | Sequence[int] | np.ndarray, /) -> None: ...
+
+    def __setitem__(self, index: int | slice, value: int | Sequence[int] | np.ndarray, /) -> None:
         if isinstance(index, slice):
             start, count = self._slice(index)
             self.write(value, start, count)
             return
         index = self._index(index)
         self._check_access(True)
-        value = operator.index(value)
+        value = operator.index(cast(int, value))
         if not 0 <= value <= self._mask:
             raise ValueError(f"{self.path} requires unsigned {self.width}-bit words")
         self._context.require_master().write(
@@ -687,6 +714,8 @@ class Register(Node):
 
 
 class Field(Node):
+    """The schema restricts fields to register parents; the generic parent slot also models roots."""
+
     def __init__(
         self,
         context: _Context,
@@ -707,7 +736,8 @@ class Field(Node):
     def read(self, *, raw: bool = False) -> int | FieldValue:
         if not self.is_readable:
             raise AccessError(self.path, self._type.metadata["sw"])
-        value = (self.parent.read(raw=True) & self.mask) >> self.lsb
+        parent = cast(Register, self.parent)
+        value = (parent.read(raw=True) & self.mask) >> self.lsb
         return (
             value
             if raw
@@ -716,19 +746,20 @@ class Field(Node):
                 lsb=self.lsb,
                 width=self.width,
                 name=self.name,
-                register_path=self.parent.path,
+                register_path=parent.path,
                 encode=self._type.encode,
                 description=self.description,
             )
         )
 
     def write(self, value: int, *, raw: bool = False) -> None:
-        self.parent.modify(**{self.name: value})
+        cast(Register, self.parent).modify(**{self.name: value})
 
     def peek(self, *, raw: bool = False) -> int | FieldValue:
         if not self.is_readable:
             raise AccessError(self.path, self._type.metadata["sw"])
-        value = (self.parent.peek(raw=True) & self.mask) >> self.lsb
+        parent = cast(Register, self.parent)
+        value = (parent.peek(raw=True) & self.mask) >> self.lsb
         return (
             value
             if raw
@@ -737,7 +768,7 @@ class Field(Node):
                 lsb=self.lsb,
                 width=self.width,
                 name=self.name,
-                register_path=self.parent.path,
+                register_path=parent.path,
                 encode=self._type.encode,
             )
         )
@@ -759,7 +790,10 @@ def _make_node(
     parent: Node | None,
 ) -> Node:
     kind = int(context.database.types[type_id]["kind"])
-    cls = Register if kind == REGISTER else Field if kind == FIELD else Memory if kind == MEMORY else Node
+    if kind == FIELD:
+        # The compiler/database schema permits fields only under registers.
+        return Field(context, type_id, name, address, path, cast(Register, parent))
+    cls = Register if kind == REGISTER else Memory if kind == MEMORY else Node
     return cls(context, type_id, name, address, path, parent)
 
 
