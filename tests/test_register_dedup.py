@@ -152,14 +152,17 @@ def dedup_module(tmp_path_factory):
         ["cmake", "-S", str(output), "-B", str(build), f"-DPython_EXECUTABLE={sys.executable}"],
         env=env,
         check=True,
-        capture_output=True,
-        text=True,
     )
     subprocess.run(
-        ["cmake", "--build", str(build), "-j2"], env=env, check=True, capture_output=True, text=True
+        ["cmake", "--build", str(build), "--config", "Release", "-j2"], env=env, check=True
     )
     package = output / "register_dedup_soc"
-    shutil.copy(next(build.rglob("*.so")), package)
+    extension = next(
+        path
+        for path in build.rglob("_register_dedup_soc_native*")
+        if path.is_file() and path.suffix in (".so", ".pyd")
+    )
+    shutil.copy(extension, package)
     spec = importlib.util.spec_from_file_location("register_dedup_soc", package / "__init__.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module

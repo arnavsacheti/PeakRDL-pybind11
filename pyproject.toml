@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=61", "wheel", "pybind11>=2.13"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -40,6 +40,7 @@ benchmark = ["pytest >= 7.4.4", "pytest-benchmark >= 5.1.0", "build >= 1.0.0"]
 test = [
     "hypothesis>=6.151.9",
     "peakrdl-cli>=1.2.3",
+    "pybind11>=2.13",
     "pytest >= 7.4.4",
     "pytest-cov >= 4.1.0",
 ]
@@ -54,7 +55,7 @@ Issues = "https://github.com/arnavsacheti/PeakRDL-pybind11/issues"
 pybind11 = "peakrdl_pybind11.__peakrdl__:Exporter"
 
 [tool.setuptools.package-data]
-peakrdl_pybind11 = ["templates/*.jinja", "templates/**/*.jinja"]
+peakrdl_pybind11 = ["templates/*.jinja", "templates/**/*.jinja", "templates/*.h", "_native/*.hpp", "_native/*.cpp"]
 
 # --------------------- PYTEST ---------------------
 [tool.pytest.ini_options]
@@ -102,6 +103,8 @@ ignore = [
 # SimMaster's side-effect model walks duck-typed register/field nodes.
 "src/peakrdl_pybind11/masters/_side_effect_model.py" = ["ANN401"]
 "src/peakrdl_pybind11/masters/sim.py" = ["ANN401"]
+"src/peakrdl_pybind11/masters/native.py" = ["ANN401"]
+"src/peakrdl_pybind11/masters/_middleware.py" = ["ANN401"]
 
 [tool.ruff.format]
 quote-style = "double"

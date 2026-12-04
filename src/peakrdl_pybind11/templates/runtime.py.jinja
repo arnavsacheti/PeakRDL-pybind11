@@ -401,10 +401,20 @@ def wrap_master(master_impl):
     Returns:
         Master: A wrapped master that can be attached to the SoC.
     """
+    if isinstance(master_impl, Master):
+        return master_impl
+    if hasattr(master_impl, "__peakrdl_master_capsule__"):
+        return CapsuleMaster(master_impl)
+
     class WrappedMaster(Master):
         def __init__(self):
             Master.__init__(self)
             self.impl = master_impl
+
+        def attach_soc(self, soc):
+            attach = getattr(self.impl, "attach_soc", None)
+            if attach is not None:
+                attach(soc)
 
         def read(self, addr, width):
             return self.impl.read(addr, width)
@@ -429,6 +439,19 @@ def wrap_master(master_impl):
     wrapped = WrappedMaster()
     _peakrdl_registry.fire_master_extensions(wrapped)
     return wrapped
+
+
+# Normalize masters before any post-create hook (including routing) captures
+# attach_master. Keep this on the shared class so direct SoC construction and
+# re-imported packages use the same adapter without per-instance closures.
+if not getattr({{ soc_name }}_t.attach_master, "__peakrdl_master_enhanced__", False):
+    _native_attach_master = {{ soc_name }}_t.attach_master
+
+    def _attach_master(self, master):
+        _native_attach_master(self, wrap_master(master))
+
+    _attach_master.__peakrdl_master_enhanced__ = True
+    {{ soc_name }}_t.attach_master = _attach_master
 
 
 # Generated flag/enum types from SystemRDL fields
@@ -611,6 +634,7 @@ _FIELD_META: dict[type, dict] = {
         "on_read": {% if _onread is not none %}"{{ _onread.name }}"{% else %}None{% endif %},
         "on_write": {% if _onwrite is not none %}"{{ _onwrite.name }}"{% else %}None{% endif %},
         "singlepulse": {{ 'True' if field.get_property('singlepulse') else 'False' }},
+        "is_volatile": {{ 'True' if field.get_property('hwclr') or field.get_property('hwset') or field.get_property('sticky') or field.get_property('stickybit') or field.get_property('counter') else 'False' }},
     },
 {% endfor %}
 {% endfor %}
@@ -630,6 +654,7 @@ _REGISTER_FIELD_INFO: dict[type, dict[str, dict]] = {
             "on_read": {% if _onread is not none %}"{{ _onread.name }}"{% else %}None{% endif %},
             "on_write": {% if _onwrite is not none %}"{{ _onwrite.name }}"{% else %}None{% endif %},
             "singlepulse": {{ 'True' if field.get_property('singlepulse') else 'False' }},
+            "is_volatile": {{ 'True' if field.get_property('hwclr') or field.get_property('hwset') or field.get_property('sticky') or field.get_property('stickybit') or field.get_property('counter') else 'False' }},
         },
         {% endfor %}
     },

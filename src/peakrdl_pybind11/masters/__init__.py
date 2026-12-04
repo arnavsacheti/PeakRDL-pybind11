@@ -6,6 +6,15 @@ from .base import AccessOp, MasterBase
 from .callback import CallbackMaster
 from .mock import MockMaster
 from .mock_extensions import MockMasterEx
+from .native import (
+    NativeCachingLayer,
+    NativeMockMaster,
+    NativeObserverChain,
+    NativeRecordingMaster,
+    NativeReplayMaster,
+    NativeSimMaster,
+    native_available,
+)
 from .openocd import OpenOCDMaster
 from .recording_replay import (
     Event,
@@ -23,10 +32,17 @@ __all__ = [
     "MasterBase",
     "MockMaster",
     "MockMasterEx",
+    "NativeCachingLayer",
+    "NativeMockMaster",
+    "NativeObserverChain",
+    "NativeRecordingMaster",
+    "NativeReplayMaster",
+    "NativeSimMaster",
     "OpenOCDMaster",
     "RecordingMaster",
     "ReplayMaster",
     "ReplayMismatchError",
     "SSHMaster",
     "SimMaster",
+    "native_available",
 ]

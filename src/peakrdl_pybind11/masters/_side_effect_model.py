@@ -519,6 +519,36 @@ def build_models_for_soc(soc: Any) -> dict[int, RegisterSideEffectModel]:
     ``on_write`` / ``singlepulse``) are omitted from the result so the
     simulator's hot path can skip the dict lookup entirely for them.
     """
+    from ..datadriven.database import ON_READ, ON_WRITE, RegisterDatabase
+
+    database = getattr(soc, "database", None)
+    if isinstance(database, RegisterDatabase):
+        # Work from shared layouts, not a tree of materialized register proxies.
+        by_type: dict[int, RegisterSideEffectModel] = {}
+        addresses, _, type_ids = database.register_layout()
+        models: dict[int, RegisterSideEffectModel] = {}
+        for address, type_id_value in zip(addresses, type_ids, strict=True):
+            type_id = int(type_id_value)
+            if type_id not in by_type:
+                fields = []
+                for edge in database.child_rows(type_id):
+                    field_id = int(edge["type"])
+                    row = database.types[field_id]
+                    fields.append(
+                        FieldSideEffect(
+                            int(row["lsb"]),
+                            int(row["width"]),
+                            ON_READ[int(row["on_read"])],
+                            ON_WRITE[int(row["on_write"])],
+                            bool(database.type_metadata[field_id].get("singlepulse", False)),
+                        )
+                    )
+                by_type[type_id] = RegisterSideEffectModel(fields)
+            model = by_type[type_id]
+            if model:
+                models[int(address)] = model
+        return models
+
     models: dict[int, RegisterSideEffectModel] = {}
     for reg in _iter_registers(soc):
         info = getattr(reg, "info", None)
@@ -526,10 +556,27 @@ def build_models_for_soc(soc: Any) -> dict[int, RegisterSideEffectModel]:
         if not isinstance(address, int):
             continue
         field_effects: list[FieldSideEffect] = []
-        for field_obj in _iter_field_instances(reg):
-            eff = field_side_effect_from_info(field_obj)
-            if eff is not None:
-                field_effects.append(eff)
+        meta = getattr(type(reg), "__peakrdl_meta__", None)
+        if isinstance(meta, dict) and "fields" in meta:
+            # Canonical metadata survives field names shadowed by helpers
+            # (notably a field called "pulse"), unlike getattr(reg, name).
+            effects = meta.get("field_info", {})
+            for name, (lsb, width) in meta["fields"].items():
+                effect = effects.get(name, {})
+                field_effects.append(
+                    FieldSideEffect(
+                        lsb,
+                        width,
+                        _normalize_token(effect.get("on_read")),
+                        _normalize_token(effect.get("on_write")),
+                        bool(effect.get("singlepulse", False)),
+                    )
+                )
+        else:
+            for field_obj in _iter_field_instances(reg):
+                eff = field_side_effect_from_info(field_obj)
+                if eff is not None:
+                    field_effects.append(eff)
         if not field_effects:
             continue
         model = RegisterSideEffectModel(field_effects)

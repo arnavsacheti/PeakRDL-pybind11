@@ -21,15 +21,37 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
       
-      - name: Build package
-        run: uvx --from build pyproject-build --installer uv
+      - name: Build source package
+        run: uvx --from build pyproject-build --sdist --installer uv
       
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dist-packages
+          name: dist-packages-sdist
           path: dist/
   
+  wheels:
+    runs-on: ${{ matrix.os }}
+    needs: [lint, typecheck, format, test]
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build portable platform wheels
+        uses: pypa/cibuildwheel@v3.3.0
+        env:
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-*"
+          CIBW_SKIP: "*-musllinux_*"
+          CIBW_ARCHS: auto64
+          CIBW_TEST_COMMAND: python -c "from peakrdl_pybind11.masters import native_available; assert native_available()"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-packages-wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
   lint:
     uses: ./.github/workflows/lint.yml
     permissions:

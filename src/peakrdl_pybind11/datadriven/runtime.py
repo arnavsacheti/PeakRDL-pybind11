@@ -129,6 +129,9 @@ class Node:
         return self._context.master
 
     def attach_master(self, master: MasterBase) -> None:
+        attach = getattr(master, "attach_soc", None)
+        if attach is not None:
+            attach(self)
         self._context.master = master
 
     def _child(self, name: str, edge: np.void, *, cache: bool = True) -> Node | NodeArray:
@@ -799,8 +802,11 @@ def _make_node(
 
 def create(database: RegisterDatabase, *, master: MasterBase | None = None) -> Node:
     """Create a root proxy in constant space; attach a master now or later."""
-    context = _Context(database, master)
-    return _make_node(context, database.root_type, database.name, database.address, database.name, None)
+    context = _Context(database, None)
+    soc = _make_node(context, database.root_type, database.name, database.address, database.name, None)
+    if master is not None:
+        soc.attach_master(master)
+    return soc
 
 
 def load(path: str | Path, *, master: MasterBase | None = None) -> Node:

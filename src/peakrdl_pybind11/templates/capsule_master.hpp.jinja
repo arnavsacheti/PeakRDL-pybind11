@@ -1,0 +1,117 @@
+{% include "master_abi.h" %}
+
+// This is the only bridge to package middleware. It deliberately shares no
+// C++ classes, STL containers, exceptions or pybind11 internals with the wheel.
+namespace {{ soc_name }} {
+template<class Fn> int master_boundary(Fn fn) noexcept {
+    try { fn(); return 0; }
+    catch (py::error_already_set &e) { e.restore(); }
+    catch (const py::builtin_exception &e) { e.set_error(); }
+    catch (const std::exception &e) { PyErr_SetString(PyExc_RuntimeError, e.what()); }
+    catch (...) { PyErr_SetString(PyExc_RuntimeError, "unknown master transport error"); }
+    return -1;
+}
+
+// Export generated transports too, so NativeSimMaster(chip.MockMaster()) does
+// not fall back to Python. The provider retains the Python owner of its pointer.
+struct MasterCapsuleState {
+    PeakRDlMasterV1 api;
+    py::object owner;
+    Master *master;
+    explicit MasterCapsuleState(py::object value)
+        : owner(std::move(value)), master(owner.cast<Master*>()) {
+        api = {PEAKRDL_MASTER_ABI_VERSION, sizeof(PeakRDlMasterV1), this,
+            [](void *p, uint64_t a, size_t w, uint64_t *v) -> int {
+                return master_boundary([&] { *v = static_cast<MasterCapsuleState *>(p)->master->read(a, w); });
+            },
+            [](void *p, uint64_t a, uint64_t v, size_t w) -> int {
+                return master_boundary([&] { static_cast<MasterCapsuleState *>(p)->master->write(a, v, w); });
+            },
+            [](void *p, const uint64_t *a, const size_t *w, uint64_t *v, size_t n) -> int {
+                return master_boundary([&] {
+                    std::vector<AccessOp> ops;
+                    ops.reserve(n);
+                    for (size_t i = 0; i < n; ++i) ops.push_back({a[i], 0, w[i]});
+                    auto values = static_cast<MasterCapsuleState *>(p)->master->read_many(ops);
+                    if (values.size() != n) throw py::value_error("read_many returned an incorrect number of values");
+                    for (size_t i = 0; i < n; ++i) v[i] = values[i];
+                });
+            },
+            [](void *p, const uint64_t *a, const size_t *w, const uint64_t *v, size_t n) -> int {
+                return master_boundary([&] {
+                    std::vector<AccessOp> ops;
+                    ops.reserve(n);
+                    for (size_t i = 0; i < n; ++i) ops.push_back({a[i], v[i], w[i]});
+                    static_cast<MasterCapsuleState *>(p)->master->write_many(ops);
+                });
+            },
+            [](void *p) { delete static_cast<MasterCapsuleState *>(p); }};
+    }
+};
+
+inline py::capsule master_capsule(py::object owner) {
+    std::unique_ptr<MasterCapsuleState> state(new MasterCapsuleState(std::move(owner)));
+    py::capsule result(&state->api, PEAKRDL_MASTER_CAPSULE, [](PyObject *obj) {
+        auto *api = static_cast<PeakRDlMasterV1 *>(PyCapsule_GetPointer(obj, PEAKRDL_MASTER_CAPSULE));
+        if (api) api->destroy(api->ctx);
+    });
+    state.release();
+    return result;
+}
+
+class CapsuleMaster : public Master {
+    py::object owner_, capsule_;
+    PeakRDlMasterV1 *api_;
+public:
+    explicit CapsuleMaster(py::object owner) : owner_(std::move(owner)),
+        capsule_(owner_.attr("__peakrdl_master_capsule__")()) {
+        api_ = static_cast<PeakRDlMasterV1 *>(PyCapsule_GetPointer(capsule_.ptr(), PEAKRDL_MASTER_CAPSULE));
+        if (!api_) throw py::error_already_set();
+        if (api_->abi_version != PEAKRDL_MASTER_ABI_VERSION)
+            throw py::value_error("unsupported PeakRDL master ABI version: " + std::to_string(api_->abi_version));
+        if (api_->struct_size < sizeof(PeakRDlMasterV1) || !api_->read || !api_->write ||
+            !api_->read_many || !api_->write_many || !api_->destroy)
+            throw py::value_error("incomplete PeakRDL master ABI v1 table");
+    }
+    void attach_soc(py::object soc) {
+        if (py::hasattr(owner_, "attach_soc")) owner_.attr("attach_soc")(soc);
+    }
+    uint64_t read(uint64_t address, size_t width) override {
+        // A Python observer may replace the SoC's master during this call.
+        // Keep the provider context alive without touching this after dispatch.
+        py::object keepalive = capsule_;
+        auto *api = api_;
+        uint64_t value;
+        if (api->read(api->ctx, address, width, &value)) throw py::error_already_set();
+        return value;
+    }
+    void write(uint64_t address, uint64_t value, size_t width) override {
+        py::object keepalive = capsule_;
+        auto *api = api_;
+        if (api->write(api->ctx, address, value, width)) throw py::error_already_set();
+    }
+    std::vector<uint64_t> read_many(const std::vector<AccessOp>& ops) override {
+        py::object keepalive = capsule_;
+        auto *api = api_;
+        std::vector<uint64_t> addresses, values(ops.size());
+        std::vector<size_t> widths;
+        addresses.reserve(ops.size()); widths.reserve(ops.size());
+        for (const auto &op : ops) { addresses.push_back(op.address); widths.push_back(op.width); }
+        if (api->read_many(api->ctx, addresses.data(), widths.data(), values.data(), ops.size()))
+            throw py::error_already_set();
+        return values;
+    }
+    void write_many(const std::vector<AccessOp>& ops) override {
+        py::object keepalive = capsule_;
+        auto *api = api_;
+        std::vector<uint64_t> addresses, values;
+        std::vector<size_t> widths;
+        addresses.reserve(ops.size()); widths.reserve(ops.size()); values.reserve(ops.size());
+        for (const auto &op : ops) {
+            addresses.push_back(op.address); widths.push_back(op.width); values.push_back(op.value);
+        }
+        if (api->write_many(api->ctx, addresses.data(), widths.data(), values.data(), ops.size()))
+            throw py::error_already_set();
+    }
+};
+} // namespace {{ soc_name }}
