@@ -48,6 +48,9 @@ Generated native transports also export the same capsule, so
 ``NativeSimMaster(chip.MockMaster())`` stays native across both binaries; Python
 subclasses of the generated abstract ``Master`` still use their usual trampoline.
 Attachment propagates through the chain and builds simulator metadata once, automatically.
+Attaching a ``Router``, directly or through ``soc.attach_master(stack, where=...)``,
+passes the SoC to each routed master once, including masters routed later; masters
+behind an address window are skipped because they see window-local addresses.
 Explicit ``sim.attach_soc(soc)`` replaces the model map without changing storage.
 For injected hardware state, write the simulator's ``inner`` master directly;
 normal ``sim.write`` deliberately applies software side effects.
@@ -117,6 +120,8 @@ override access flow where they need storage transformations or short-circuiting
 Recording delegates batches before logging their individual results, matching the
 Python recorder's success/error ordering. The data backend calls the object's
 bound read/write/batch methods directly instead of using a capsule adapter.
+Native masters also provide ``MasterBase``'s default ``peek(address, width)``, a
+plain ``read``, so the data backend's ``reg.peek()`` treats them like Python masters.
 
 An all-native stack in a generated module has zero Python *master* crossings per
 access. Python register shims and the initiating Python call still have their
@@ -134,7 +139,8 @@ remove/clear callbacks that capture their own chain or SoC.
 
 ``recording.events`` materializes a detached Python ``list[dict]`` on each access;
 editing it does not edit the C++ log. ``clear()`` clears the recorder. Native replay
-copies a stable log snapshot and preserves strict/loose cursor and mismatch-error
+accepts a native or Python recorder, a replay or an event sequence, copies a stable
+log snapshot and preserves strict/loose cursor and mismatch-error
 semantics. Persistence remains Python JSON/NDJSON; streaming ``file=`` and flush
 policies remain on the original ``RecordingMaster``. There is no JSON work in the
 native in-memory hot path.
