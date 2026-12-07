@@ -34,7 +34,7 @@ Run only the fast export benchmarks:
 python benchmarks/run_benchmarks.py fast
 ```
 
-This takes about 15-20 seconds and measures export performance.
+This takes about 50 seconds on an Apple M3 Max and measures export performance.
 
 ### 2. Run All Export Benchmarks
 
@@ -65,9 +65,9 @@ After running benchmarks, you'll see output like:
 ```
 Name (time in ms)              Min      Max     Mean  StdDev  Rounds
 -----------------------------------------------------------------
-test_export_simple_rdl     30.76    42.00   31.93    2.20      27
-test_export_medium_rdl     47.66    78.24   51.45    6.16      22
-test_export_large_rdl     108.13   159.47  123.69   22.18       7
+test_export_simple_rdl     77.45    86.63   81.94    2.99      13
+test_export_medium_rdl    102.97   115.65  108.44    4.49      10
+test_export_large_rdl     192.18   208.91  201.25    6.50       6
 ```
 
 **Key Metrics**:
@@ -127,15 +127,16 @@ pytest benchmarks/ --benchmark-only -m "not slow"
 python benchmarks/run_benchmarks.py fast
 ```
 
-## Expected Performance
+## Measured Performance
 
-Typical results on modern laptop:
+Measured on an Apple M3 Max (14 cores, CPython 3.13.2) on December 6, 2026. Export time is the pytest-benchmark mean of SystemRDL compile, elaboration and export; build time is the mean `python -m build --wheel` time, including the isolated build environment (`large.rdl` is built with `split_bindings=10`, as in the benchmark fixture; `realistic_mcu.rdl` is the mean of three manual builds of the default export).
 
-| Design Size | Registers | Export Time | Build Time |
-|-------------|-----------|-------------|------------|
-| Small | 3-20 | < 50ms | 5-15s |
-| Medium | 20-50 | 50-150ms | 15-30s |
-| Large | 50-100 | 100-300ms | 30-90s |
+| Design | Registers | Export Time | Build Time |
+|--------|-----------|-------------|------------|
+| `simple.rdl` | 3 | 82 ms | 6.8 s |
+| `medium.rdl` | 16 | 108 ms | 9.0 s |
+| `large.rdl` | 83 | 201 ms | 9.5 s |
+| `realistic_mcu.rdl` | 288 | 1.2 s | 31.8 s |
 
 If your results differ significantly, check:
 - System load (close other applications)

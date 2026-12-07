@@ -16,9 +16,9 @@ The benchmarks measure performance across several dimensions:
 The benchmarks use four complexity levels:
 
 - **simple.rdl**: 3 registers (baseline performance)
-- **medium.rdl**: ~20 registers across 4 peripherals (UART, GPIO, SPI, Timer)
-- **large.rdl**: ~70 registers across 15+ peripherals (moderate SoC)
-- **realistic_mcu.rdl**: ~288 registers (real-world ARM Cortex-M style MCU with UARTs, SPIs, I2C, Timers, ADC, DMA, GPIO banks, NVIC, RTC, watchdog, etc.)
+- **medium.rdl**: 16 registers across 4 peripherals (UART, GPIO, SPI, Timer)
+- **large.rdl**: 83 registers across 16 peripherals (moderate SoC)
+- **realistic_mcu.rdl**: 288 registers, 1,116 fields (real-world ARM Cortex-M style MCU with UARTs, SPIs, I2C, Timers, ADC, DMA, GPIO banks, NVIC, RTC, watchdog, etc.)
 
 ## Running Benchmarks
 
@@ -32,8 +32,9 @@ address region before measuring compile, export, memory, and source size:
 uv run python benchmarks/benchmark_scale_envelope.py
 ```
 
-The upper point creates roughly 3 GiB of temporary generated source and peaks
-near 7 GiB RSS on the reference machine.  Wheel builds are disabled by default;
+The upper point writes about 1 GiB (1,039,466,282 bytes) of temporary generated
+source and peaks near 3.5 GiB RSS on an Apple M3 Max (December 2026; see the
+Sphinx **Performance evolution** page).  Wheel builds are disabled by default;
 set a bounded build ceiling explicitly:
 
 ```bash
@@ -127,11 +128,11 @@ pytest benchmarks/ --benchmark-only --benchmark-verbose
 Measures the performance of RDL compilation and export to pybind11 modules:
 
 - `test_export_simple_rdl`: 3 registers (baseline)
-- `test_export_medium_rdl`: ~20 registers
-- `test_export_large_rdl`: ~70 registers
+- `test_export_medium_rdl`: 16 registers
+- `test_export_large_rdl`: 83 registers
 - `test_export_large_rdl_with_splitting`: Large with register-count splitting
 - `test_export_large_rdl_hierarchical_split`: Large with hierarchical splitting
-- `test_export_realistic_mcu`: ~288 registers (real-world MCU complexity)
+- `test_export_realistic_mcu`: 288 registers (real-world MCU complexity)
 - `test_export_realistic_mcu_with_splitting`: Realistic MCU with split bindings
 
 ### TestBuildBenchmarks (marked as `slow`)
@@ -162,14 +163,14 @@ Tests how performance scales with different register counts:
 - `test_scaling_50_registers`: 50 registers
 - `test_scaling_100_registers`: 100 registers
 
-## Expected Results
+## Measured Results
 
-Typical performance on a modern laptop (for reference):
+Apple M3 Max (14 cores, CPython 3.13.2), December 6, 2026. Export is the pytest-benchmark mean (SystemRDL compile, elaboration and export); build is the mean `python -m build --wheel` time, including the isolated build environment. See [RESULTS.md](RESULTS.md) for the full tables.
 
 | Operation | Simple | Medium | Large | Realistic MCU |
 |-----------|--------|--------|-------|---------------|
-| Export | ~10-50ms | ~50-100ms | ~100-300ms | ~800-1000ms |
-| Build (wheel) | ~5-10s | ~10-20s | ~20-60s | ~60-180s |
+| Export | 82 ms | 108 ms | 201 ms | 1.2 s |
+| Build (wheel) | 6.8 s | 9.0 s | 9.5 s | 31.8 s |
 
 Note: Build times heavily depend on:
 - CPU cores available (parallel compilation)

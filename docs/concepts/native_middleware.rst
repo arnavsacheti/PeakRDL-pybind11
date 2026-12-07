@@ -143,12 +143,14 @@ The package extension is compiled once at installation/wheel-build time. Chip
 exports gain only the small ABI adapter, not one implementation per middleware;
 this avoids the issue's proposed cumulative per-chip build-time increase.
 
-The following warm measurements used CPython 3.13, Apple arm64, the same flat
-1024-register map with a write-one-set field, and a Release CMake chip build.
-Each cell is **read / write microseconds per access**, the median of five runs of
-10,000 accesses. Reads use ``raw=True`` to exclude value construction. Attachment,
-metadata building, JSON and event-list conversion are outside the timed region.
-Cache reads are hits; subsequent timed writes invalidate their windows.
+The following warm measurements used CPython 3.13.2 on an Apple M3 Max (arm64),
+main 53df797 with #149 and #150 merged, the same flat 1024-register map with a
+write-one-set field, and a Release CMake chip build. Each cell is **read / write
+microseconds per access**: the median of three benchmark invocations, each
+reporting the median of five runs of 10,000 accesses. Reads use ``raw=True`` to
+exclude value construction. Attachment, metadata building, JSON and event-list
+conversion are outside the timed region. Cache reads are hits; subsequent timed
+writes invalidate their windows.
 
 .. list-table:: Warm access latency (microseconds)
    :header-rows: 1
@@ -157,53 +159,55 @@ Cache reads are hits; subsequent timed writes invalidate their windows.
      - Generated native chip
      - Data backend
    * - Python MockMaster
-     - 1.336 / 1.528
-     - 0.171 / 0.213
+     - 1.428 / 1.578
+     - 0.190 / 0.231
    * - Native MockMaster
-     - 0.163 / 0.543
-     - 0.176 / 0.226
+     - 0.178 / 0.558
+     - 0.184 / 0.231
    * - Python RecordingMaster
-     - 1.565 / 1.737
-     - 0.360 / 0.394
+     - 1.678 / 1.799
+     - 0.385 / 0.423
    * - Native RecordingMaster
-     - 0.176 / 0.566
-     - 0.181 / 0.227
+     - 0.198 / 0.589
+     - 0.195 / 0.245
    * - Python SimMaster
-     - 1.440 / 2.736
-     - 0.249 / 1.386
+     - 1.556 / 2.935
+     - 0.267 / 1.502
    * - Native SimMaster
-     - 0.163 / 0.560
-     - 0.177 / 0.226
+     - 0.181 / 0.581
+     - 0.184 / 0.237
    * - Python cache hit
-     - 1.396 / 1.534
-     - 0.185 / 0.250
+     - 1.502 / 1.640
+     - 0.225 / 0.270
    * - Native cache hit
-     - 0.169 / 0.545
-     - 0.187 / 0.227
+     - 0.188 / 0.562
+     - 0.196 / 0.232
    * - Python observers, idle
-     - 1.454 / 1.577
-     - 0.209 / 0.257
+     - 1.515 / 1.621
+     - 0.224 / 0.268
    * - Native observers, idle
-     - 0.164 / 0.552
-     - 0.177 / 0.226
+     - 0.176 / 0.571
+     - 0.189 / 0.234
    * - Python observers, one read hook
-     - 1.897 / 1.556
-     - 0.700 / 0.268
+     - 2.053 / 1.619
+     - 0.732 / 0.278
    * - Native observers, one read hook
-     - 0.569 / 0.545
-     - 0.583 / 0.222
+     - 0.601 / 0.579
+     - 0.609 / 0.236
    * - Python recording/observers/cache/sim stack
-     - 1.641 / 3.051
-     - 0.408 / 1.652
+     - 1.822 / 3.292
+     - 0.469 / 1.789
    * - Native recording/observers/cache/sim stack
-     - 0.211 / 0.610
-     - 0.203 / 0.242
+     - 0.208 / 0.623
+     - 0.210 / 0.252
 
-Materializing 10,000 native events cost 0.199 microseconds/event in this run.
-That cost is paid on inspection, not recording. These are host measurements, not
-performance guarantees. The data backend already has no generated-module
-trampoline: native caching can be slightly slower than the simple Python cache,
-while native simulation and multi-layer stacks still benefit substantially.
+Materializing 10,000 native events cost 0.206 microseconds/event (median of
+three runs). That cost is paid on inspection, not recording. These are host
+measurements, not performance guarantees. The data backend already has no
+generated-module trampoline: there, single native layers save between nothing
+(mock transport) and about 0.19 microseconds (recording) per access, while
+simulated writes (0.237 versus 1.502) and the full stack still benefit
+substantially.
 Python cache/observer rows use the stackable fallback adapters; their behavior is
 differentially tested against the existing register cache and ObserverChain.
 Reproduce with ``python benchmarks/bench_native_masters.py --number 10000 --repeat 5``.

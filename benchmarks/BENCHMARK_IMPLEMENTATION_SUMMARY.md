@@ -1,6 +1,6 @@
 # Benchmark Implementation Summary
 
-This document summarizes the comprehensive benchmarking infrastructure added to PeakRDL-pybind11.
+This document summarizes the comprehensive benchmarking infrastructure added to PeakRDL-pybind11 in #12 (October 2025). The timings below were re-measured on December 6, 2026 on an Apple M3 Max (CPython 3.13.2) at main 53df797 with #149 and #150 merged; [RESULTS.md](RESULTS.md) has the full tables.
 
 ## Overview
 
@@ -14,8 +14,8 @@ Added complete benchmarking suite to measure and track performance of:
 
 ### Test Files
 - `benchmarks/rdl_files/simple.rdl` - 3 registers (baseline)
-- `benchmarks/rdl_files/medium.rdl` - ~20 registers across 4 peripherals
-- `benchmarks/rdl_files/large.rdl` - ~70 registers across 15+ peripherals
+- `benchmarks/rdl_files/medium.rdl` - 16 registers across 4 peripherals
+- `benchmarks/rdl_files/large.rdl` - 83 registers across 16 peripherals
 
 ### Core Implementation
 - `benchmarks/test_benchmarks.py` - Main benchmark test suite (15 tests)
@@ -30,10 +30,10 @@ Added complete benchmarking suite to measure and track performance of:
 - `benchmarks/__init__.py` - Package initialization
 
 ### Documentation
-- `benchmarks/README.md` - Complete benchmark documentation (6.6KB)
-- `benchmarks/QUICKSTART.md` - Quick start guide (4.8KB)
-- `benchmarks/RESULTS.md` - Results interpretation guide (6.6KB)
-- `benchmarks/REAL_WORLD_SOURCES.md` - Real-world RDL sources (8KB)
+- `benchmarks/README.md` - Complete benchmark documentation
+- `benchmarks/QUICKSTART.md` - Quick start guide
+- `benchmarks/RESULTS.md` - Results interpretation guide
+- `benchmarks/REAL_WORLD_SOURCES.md` - Real-world RDL sources
   - OpenTitan reference
   - CERN/OHWR projects
   - Renode platform definitions
@@ -58,39 +58,39 @@ Added complete benchmarking suite to measure and track performance of:
 
 ### 1. Export Benchmarks (Fast)
 Measure RDL → pybind11 conversion time:
-- Simple RDL (3 registers): ~32ms
-- Medium RDL (~20 registers): ~47ms
-- Large RDL (~70 registers): ~104ms
-- Large with splitting: ~105ms
-- Large with hierarchical split: ~150ms
+- Simple RDL (3 registers): ~82ms
+- Medium RDL (16 registers): ~108ms
+- Large RDL (83 registers): ~201ms
+- Large with splitting: ~236ms
+- Large with hierarchical split: ~253ms
 
 ### 2. Build Benchmarks (Slow)
 Measure distribution file generation:
-- Source distribution (sdist): 5-25s
-- Wheel distribution: 8-90s (includes C++ compilation)
+- Source distribution (sdist): ~2.1s
+- Wheel distribution: 6.8-9.5s (includes C++ compilation)
 
 **Note**: Marked as `slow`, skipped by default
 
 ### 3. Memory Benchmarks
 Track peak memory usage:
-- Large export: ~5-10 MB peak memory
+- Large export: ~7 MiB peak traced allocation (tracemalloc)
 
 ### 4. Scalability Benchmarks
 Measure performance vs register count:
-- 10 registers: ~35ms
-- 50 registers: ~60ms
-- 100 registers: ~95ms
+- 10 registers: ~147ms
+- 50 registers: ~274ms
+- 100 registers: ~395ms
 
-**Finding**: Roughly linear scaling, ~1ms per register for large designs
+**Finding**: About 2.8ms per additional register in this series, where every register has its own type
 
 ## Usage Examples
 
 ### Quick Start
 ```bash
-# Fast export benchmarks only (~15s)
+# Fast export benchmarks only (~50s)
 python benchmarks/run_benchmarks.py fast
 
-# All benchmarks including builds (~5-10 min)
+# All benchmarks including builds (~8 min)
 python benchmarks/run_benchmarks.py all
 ```
 
@@ -121,30 +121,31 @@ pytest benchmarks/ --benchmark-only --benchmark-histogram=histogram
 ## Key Findings
 
 ### Performance Characteristics
-1. **Export scales linearly** with register count (~1ms per register)
-2. **Split bindings** add minimal overhead (~5%) but enable parallel builds
-3. **Memory usage is modest** (<10 MB even for large designs)
-4. **Build time benefits** from split bindings (2-3x faster with parallelism)
+1. **Export time** grows with distinct register types and fields: 2.4-4.2ms per register for the 83- and 288-register maps
+2. **Split bindings** add 15-26% export time but shorten builds of maps with many register types
+3. **Memory usage is modest** (~7 MiB traced for the large map)
+4. **Build time benefits** from split bindings (up to 3.0x faster for the realistic MCU at `-j 14`)
 
 ### Real-World Performance
-| Design Size | Registers | Export | Build (wheel) |
-|-------------|-----------|--------|---------------|
-| Small | < 20 | < 50ms | 5-15s |
-| Medium | 20-50 | 50-150ms | 15-30s |
-| Large | 50-100 | 100-300ms | 30-90s |
+| Design | Registers | Export | Build (wheel) |
+|--------|-----------|--------|---------------|
+| `simple.rdl` | 3 | 82ms | 6.8s |
+| `medium.rdl` | 16 | 108ms | 9.0s |
+| `large.rdl` | 83 | 201ms | 9.5s |
+| `realistic_mcu.rdl` | 288 | 1.2s | 31.8s |
 
 ### Optimization Recommendations
 - **Small projects**: No optimization needed
 - **Medium projects**: Consider `--split-by-hierarchy`
-- **Large projects**: Use `--split-bindings 50` for faster builds
+- **Large projects**: Split register types into files of similar size (`--split-bindings 30` gave the shortest `realistic_mcu.rdl` build: 13.1s against 41.8s for one file)
 
 ## CI/CD Integration
 
 ### GitHub Actions Workflow
 - **Triggers**: PR with benchmark/code changes, weekly, manual
-- **Runs**: Fast benchmarks only (export, scaling, memory)
+- **Runs**: Fast benchmarks (export, scaling, memory), then the native and data-backend scaling gates (`benchmarks/scaling.py --check`)
 - **Artifacts**: Benchmark results saved for 30 days
-- **Duration**: ~2-3 minutes per run
+- **Duration**: 4-6 minutes per run (pull-request runs in December 2026)
 
 ### Comparison with Baseline
 Optional integration with `benchmark-action/github-action-benchmark`
@@ -154,7 +155,7 @@ for tracking performance over time.
 
 ### What's Tested
 ✅ RDL compilation and export
-✅ Different complexity levels (3, 20, 70+ registers)
+✅ Different complexity levels (3, 16, 83, 288 registers)
 ✅ Split binding configurations
 ✅ Hierarchical splitting
 ✅ Memory usage
@@ -220,7 +221,7 @@ Users can add their own RDL files for project-specific benchmarking.
 - ✅ CodeQL security scan: 0 issues
 
 ### Documentation Complete
-- ✅ 4 markdown docs (~26KB)
+- ✅ 4 markdown docs
 - ✅ Inline code documentation
 - ✅ Usage examples
 - ✅ CI/CD integration guide
@@ -243,7 +244,7 @@ Users can add their own RDL files for project-specific benchmarking.
 
 ## Success Metrics
 
-- ✅ Fast benchmarks run in < 20s
+- ✅ Fast benchmarks run in < 20s (at introduction; about 50s on an Apple M3 Max in December 2026)
 - ✅ All tests pass on first run
 - ✅ Clear, comprehensive documentation
 - ✅ CI integration working

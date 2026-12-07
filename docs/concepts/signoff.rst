@@ -117,3 +117,15 @@ and fields. Pending, missing or reasonless results fail accounting. Report
 serialization is streaming; the run stores compact NumPy status columns,
 not millions of Python testcase objects. Exit status is 1 on test failures;
 an accounting error also prevents successful completion.
+
+Measured cost
+-------------
+
+For the 1,048,576-register arrayed map from ``benchmarks/scaling.py``
+(4,194,304 fields), ``run(db, PolicySimulator(db))`` takes about 0.29 s and
+the process peaks at 228 MiB RSS. Writing the evidence dominates:
+``signoff.json`` is 1.1 GB and ``signoff.xml`` 1.2 GB, which take another
+~35 s, so ``python -m peakrdl_pybind11.signoff --db`` on that database takes
+about 37 s end to end (220 MiB peak RSS). Medians of three runs on an Apple M3
+Max with CPython 3.13.2, at main 53df797 with #149 and #150 merged. Simulator
+timings say nothing about hardware transport latency.

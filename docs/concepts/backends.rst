@@ -13,7 +13,8 @@ Choosing a backend
      - ``data`` (build-free database)
    * - Output
      - CMake project; one pybind11 module per chip
-     - ``registers.npz`` (numpy type/edge tables), a few KB to ~100 KB
+     - ``registers.npz`` (numpy type/edge tables), 1.7 KB to 107 KB in the
+       benchmark shapes below
    * - Needs a compiler
      - Yes, per chip
      - No; ``load("out_dir", master=...)``
@@ -27,8 +28,8 @@ Choosing a backend
      - No: registers, fields, memory windows, ``walk``/``find``,
        ``read_many``/``write_many``, NumPy snapshots
    * - Per-access overhead
-     - ~0.9 µs read / ~0.55 µs write through the C++ descriptor classes
-     - ~0.75-0.95 µs read / ~0.25-0.4 µs write through cached proxies
+     - ~0.87-0.90 µs read / ~0.56 µs write through the C++ descriptor classes
+     - ~0.73-0.94 µs read / ~0.23-0.42 µs write through cached proxies
    * - Best for
      - Day-to-day driving of one IP or a mid-size SoC from a REPL
      - Very large chips (100k to 1M+ register instances), CI signoff runs,
@@ -37,11 +38,13 @@ Choosing a backend
 Measured scaling
 ----------------
 
-Numbers from ``benchmarks/scaling.py`` on an Apple M-series machine (4 fields
-per register, 64 registers per block), re-measured on v0.9.0; the committed
-baselines live in ``benchmarks/baselines/``. CI gates on same-run ratios
-(latency, ``.so`` size and import time flat as instance count grows), not on
-these absolute values.
+Numbers from ``benchmarks/scaling.py`` (4 fields per register, 64 registers
+per block) on an Apple M3 Max (14 cores, macOS 27, CPython 3.13.2, Apple clang
+21), measured at main 53df797 with #149 and #150 merged. Each value is the
+median of three runs; the committed baselines in ``benchmarks/baselines/``
+hold those medians. CI gates on same-run ratios (latency, ``.so`` and
+database size, and import time flat as instance count grows), not on these
+absolute values.
 
 .. list-table::
    :header-rows: 1
@@ -51,32 +54,37 @@ these absolute values.
      - Native
      - Data
    * - 1,024 registers in 16 identical blocks
-     - 1.0 MB ``.so``, ~6.6 s build, ~0.8 GB compiler RSS
+     - 1.0 MB ``.so``, ~6.3 s build, ~0.8 GB compiler RSS
      - 1.8 KB database
-   * - Same, before per-type class sharing (v0.8.x)
+   * - Same, before per-type class sharing (4415133, v0.8.5 + #141; not
+       re-measured)
      - 52 MB ``.so``, 100-245 s build, ~3.7 GB compiler RSS
      - n/a
    * - 16,384 registers, one array of 256 blocks
-     - 0.47 MB ``.so``, ~3.7 s build, ``create()`` < 1 ms
+     - 0.47 MB ``.so``, ~3.8 s build, ``create()`` < 1 ms
      - 1.7 KB database
    * - 1,048,576 registers, one array
-     - 0.47 MB ``.so``, ~4 s build, ``create()`` ~35 ms, ~350 MB RSS
-     - 1.7 KB database, import ~0.1 s, ``create()`` ~15 µs, ~52 MB RSS
+     - 0.47 MB ``.so``, ~3.7 s build, ``create()`` ~31 ms, ~351 MB RSS
+     - 1.7 KB database, import ~0.1 s, ``create()`` ~14 µs, ~53 MB RSS
    * - 1,048,576 registers, 16 block types replicated
-     - 1.3 MB ``.so``, ~9.4 s build, ``create()`` ~35 ms, ~350 MB RSS
-     - 1.8 KB database, import ~0.1 s, ``create()`` ~15 µs, ~52 MB RSS
+     - 1.3 MB ``.so``, ~9.0 s build, ``create()`` ~31 ms, ~353 MB RSS
+     - 1.8 KB database, import ~0.1 s, ``create()`` ~13 µs, ~53 MB RSS
    * - 1,048,576 registers, flat (every block a separate instance)
-     - not practical: generated source grows with instance count (8 MB at
+     - not practical: generated source grows with instance count (8.4 MB at
        1,024 registers, 134 MB at 16,384)
-     - 107 KB database, ~7 s export, import ~0.1 s, ~56 MB RSS
+     - 107 KB database, ~7.6 s export, import ~0.1 s, ~55 MB RSS
    * - Per-access read / write
-     - ~0.85-0.92 / ~0.54-0.57 µs
-     - ~0.73-0.96 / ~0.24-0.42 µs (slowest for arrayed paths)
+     - ~0.87-0.90 / ~0.56-0.57 µs
+     - ~0.73-0.94 / ~0.23-0.42 µs (slowest for arrayed paths)
 
-SystemRDL's own elaboration dominates the one-time export of a 1M flat
-register map: about 35 s and 7.3 GB peak RAM before export starts, measured on
-this machine. Loading the exported database afterwards does not need the RDL
-compiler.
+The pre-sharing row comes from the M-series baseline committed before #143
+(2d847e7: 102 s for that build); #143 reported 100-245 s across its runs.
+
+SystemRDL's own compile and elaboration dominate the one-time export of a 1M
+flat register map: about 35 s, against ~7.6 s for building the database. The
+export process peaks at about 7.3 GB RSS; elaboration alone reached 4.0-7.2 GB
+across the three runs, depending on garbage-collection timing. Loading the
+exported database afterwards does not need the RDL compiler.
 
 How ``auto`` decides
 --------------------

@@ -43,16 +43,16 @@
 <text class="tick" x="74.0" y="256.0" text-anchor="middle">1k</text>
 <text class="tick" x="480.0" y="256.0" text-anchor="middle">10k</text>
 <text class="tick" x="886.0" y="256.0" text-anchor="middle">100k+</text>
-<polyline class="series series-a" points="74.0,232.2 480.0,222.1 886.0,103.7" aria-label="Contiguous"/>
+<polyline class="series series-a" points="74.0,232.2 480.0,216.7 886.0,106.7" aria-label="Contiguous"/>
 <circle class="point series-a" cx="74.0" cy="232.2" r="3.5"/>
-<circle class="point series-a" cx="480.0" cy="222.1" r="3.5"/>
-<circle class="point series-a" cx="886.0" cy="103.7" r="3.5"/>
-<text class="value-label" x="882.0" y="119.7" text-anchor="end">14</text>
-<polyline class="series series-b" points="74.0,232.2 480.0,222.0 886.0,102.4" aria-label="Sparse through 2 TiB"/>
-<circle class="point series-b" cx="74.0" cy="232.2" r="3.5"/>
-<circle class="point series-b" cx="480.0" cy="222.0" r="3.5"/>
-<circle class="point series-b" cx="886.0" cy="102.4" r="3.5"/>
-<text class="value-label" x="882.0" y="93.4" text-anchor="end">14</text>
+<circle class="point series-a" cx="480.0" cy="216.7" r="3.5"/>
+<circle class="point series-a" cx="886.0" cy="106.7" r="3.5"/>
+<text class="value-label" x="882.0" y="122.7" text-anchor="end">13</text>
+<polyline class="series series-b" points="74.0,232.1 480.0,221.7 886.0,103.6" aria-label="Sparse through 2 TiB"/>
+<circle class="point series-b" cx="74.0" cy="232.1" r="3.5"/>
+<circle class="point series-b" cx="480.0" cy="221.7" r="3.5"/>
+<circle class="point series-b" cx="886.0" cy="103.6" r="3.5"/>
+<text class="value-label" x="882.0" y="94.6" text-anchor="end">14</text>
 <line class="series series-a" x1="81.0" y1="52.0" x2="99.0" y2="52.0"/>
 <text class="legend" x="106.0" y="56.0">Contiguous</text>
 <line class="series series-b" x1="81.0" y1="70.0" x2="99.0" y2="70.0"/>
@@ -75,16 +75,16 @@
 <text class="tick" x="74.0" y="532.0" text-anchor="middle">1k</text>
 <text class="tick" x="255.0" y="532.0" text-anchor="middle">10k</text>
 <text class="tick" x="436.0" y="532.0" text-anchor="middle">100k+</text>
-<polyline class="series series-a" points="74.0,507.0 255.0,495.1 436.0,391.7" aria-label="Contiguous"/>
+<polyline class="series series-a" points="74.0,507.0 255.0,495.1 436.0,374.6" aria-label="Contiguous"/>
 <circle class="point series-a" cx="74.0" cy="507.0" r="3.5"/>
 <circle class="point series-a" cx="255.0" cy="495.1" r="3.5"/>
-<circle class="point series-a" cx="436.0" cy="391.7" r="3.5"/>
-<text class="value-label" x="432.0" y="382.7" text-anchor="end">3.1</text>
-<polyline class="series series-b" points="74.0,507.0 255.0,495.0 436.0,409.3" aria-label="Sparse through 2 TiB"/>
-<circle class="point series-b" cx="74.0" cy="507.0" r="3.5"/>
-<circle class="point series-b" cx="255.0" cy="495.0" r="3.5"/>
-<circle class="point series-b" cx="436.0" cy="409.3" r="3.5"/>
-<text class="value-label" x="432.0" y="425.3" text-anchor="end">2.6</text>
+<circle class="point series-a" cx="436.0" cy="374.6" r="3.5"/>
+<text class="value-label" x="432.0" y="390.6" text-anchor="end">3.5</text>
+<polyline class="series series-b" points="74.0,506.9 255.0,494.9 436.0,374.0" aria-label="Sparse through 2 TiB"/>
+<circle class="point series-b" cx="74.0" cy="506.9" r="3.5"/>
+<circle class="point series-b" cx="255.0" cy="494.9" r="3.5"/>
+<circle class="point series-b" cx="436.0" cy="374.0" r="3.5"/>
+<text class="value-label" x="432.0" y="365.0" text-anchor="end">3.5</text>
 <line class="series series-a" x1="81.0" y1="328.0" x2="99.0" y2="328.0"/>
 <text class="legend" x="106.0" y="332.0">Contiguous</text>
 <line class="series series-b" x1="81.0" y1="346.0" x2="99.0" y2="346.0"/>
