@@ -38,11 +38,13 @@ struct RegisterModel {
     }
 };
 class Sim : public MiddlewareMaster {
-    std::unordered_map<uint64_t, RegisterModel> models_;
+    // Shared, immutable models: a write keeps its model alive even if the
+    // inner read re-enters Python and re-attaches the SoC.
+    std::unordered_map<uint64_t, std::shared_ptr<const RegisterModel>> models_;
 public:
     using MiddlewareMaster::MiddlewareMaster;
     void set_models(py::dict models) {
-        std::unordered_map<uint64_t, RegisterModel> replacement;
+        std::unordered_map<uint64_t, std::shared_ptr<const RegisterModel>> replacement;
         for (auto entry : models) {
             RegisterModel model;
             for (py::handle value : entry.second) {
@@ -65,23 +67,26 @@ public:
                 model.fields.push_back(field);
             }
             if (model.read_effects || model.write_effects)
-                replacement.emplace(entry.first.cast<uint64_t>(), std::move(model));
+                replacement.emplace(entry.first.cast<uint64_t>(),
+                    std::make_shared<const RegisterModel>(std::move(model)));
         }
         models_.swap(replacement);
     }
     uint64_t read(uint64_t a, size_t w) override {
         uint64_t storage = inner->read(a, w);
         auto it = models_.find(a);
-        if (it != models_.end() && it->second.read_effects) {
-            uint64_t next = it->second.after_read(storage);
+        if (it != models_.end() && it->second->read_effects) {
+            uint64_t next = it->second->after_read(storage);
             if (next != storage) inner->write(a, next, w);
         }
         return storage;
     }
     void write(uint64_t a, uint64_t v, size_t w) override {
         auto it = models_.find(a);
-        if (it != models_.end() && it->second.write_effects)
-            v = it->second.after_write(inner->read(a, w), v);
+        if (it != models_.end() && it->second->write_effects) {
+            std::shared_ptr<const RegisterModel> model = it->second;
+            v = model->after_write(inner->read(a, w), v);
+        }
         inner->write(a, v, w);
     }
 };

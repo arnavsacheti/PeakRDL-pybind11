@@ -289,6 +289,10 @@ class Router:
         self._index_starts: list[int] = []
         self._index_rules: list[RoutingRule | None] = []
         self._default_rule: RoutingRule | None = None
+        # The SoC this router was attached to, and the routed masters that
+        # have already been given its metadata (by id).
+        self._soc: Any = None
+        self._attached: set[int] = set()
         if default_master is not None:
             self._attach_rule(default_master, where=None)
 
@@ -341,7 +345,34 @@ class Router:
         self._next_order += 1
         self._rules.append(rule)
         self._index_valid = False
+        if self._soc is not None:
+            self._attach_rule_soc(rule)
         return rule
+
+    def attach_soc(self, soc: Any) -> None:
+        """Give the SoC's metadata to every routed master that accepts it.
+
+        Simulation, caching and observer masters build their side-effect,
+        cache-policy and path tables in ``attach_soc``. The SoC calls this on
+        the router it is attached to; the router passes it on once to each
+        distinct routed master, and to masters routed later. Masters behind
+        an :class:`AddressWindow` see window-local addresses rather than the
+        SoC's, so they are not given its metadata.
+        """
+        if soc is not self._soc:
+            self._soc = soc
+            self._attached = set()
+        for rule in self._rules:
+            self._attach_rule_soc(rule)
+
+    def _attach_rule_soc(self, rule: RoutingRule) -> None:
+        master = rule.master
+        if isinstance(master, AddressWindow) or id(master) in self._attached:
+            return
+        self._attached.add(id(master))
+        attach = getattr(master, "attach_soc", None)
+        if attach is not None:
+            attach(self._soc)
 
     @staticmethod
     def _resolve_ranges(where: Where, soc: NodeLike | None) -> tuple[_Range, ...]:

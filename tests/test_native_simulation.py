@@ -9,6 +9,7 @@ from systemrdl import RDLCompiler
 from peakrdl_pybind11.datadriven import build_database, create
 from peakrdl_pybind11.masters import (
     AccessOp,
+    MockMaster,
     NativeMockMaster,
     NativeRecordingMaster,
     NativeSimMaster,
@@ -109,3 +110,33 @@ def test_data_backend_models_built_from_database(tmp_path, sim_cls):
     sim.attach_soc(SimpleNamespace())
     sim.write(0, 7, 4)
     assert sim.read(0, 4) == sim.read(0, 4) == 7
+
+
+@pytest.mark.parametrize("sim_cls", [PythonSimMaster, NativeSimMaster])
+def test_reattachment_during_inner_read_keeps_the_write_model(sim_cls):
+    # A transport that re-attaches the SoC mid-access must not leave the
+    # write applying a destroyed model (PR #144 review).
+    model = RegisterSideEffectModel([FieldSideEffect(0, 8, None, "woclr", False)])
+    field = SimpleNamespace(info=model.fields[0])
+    reg = SimpleNamespace(
+        info=SimpleNamespace(address=0), read=lambda: 0, write=lambda value: None, field=field
+    )
+    sim = None
+
+    class Reattaching(MockMaster):
+        armed = False
+
+        def read(self, address, width):
+            if self.armed:
+                self.armed = False
+                sim.attach_soc(SimpleNamespace())  # no side effects from now on
+            return super().read(address, width)
+
+    transport = Reattaching()
+    sim = sim_cls(transport, soc=SimpleNamespace(reg=reg))
+    transport.write(0, 0xFF, 1)
+    transport.armed = True
+    sim.write(0, 0x0F, 1)  # woclr selected before the read: clears the low nibble
+    assert transport.read(0, 1) == 0xF0
+    sim.write(0, 0x0F, 1)  # the new SoC has no model at address 0: a plain write
+    assert transport.read(0, 1) == 0x0F

@@ -9,6 +9,9 @@ PYBIND11_MODULE(_native, m) {
     py::class_<Master, std::shared_ptr<Master>>(m, "Master")
         .def("read", &Master::read, py::arg("address"), py::arg("width"))
         .def("write", &Master::write, py::arg("address"), py::arg("value"), py::arg("width"))
+        // Same default as MasterBase.peek: forward to read.
+        .def("peek", [](Master &self, uint64_t address, size_t width) { return self.read(address, width); },
+             py::arg("address"), py::arg("width"))
         .def("read_many", [](Master &self, py::iterable input) {
             auto count = PyObject_LengthHint(input.ptr(), 0);
             if (count < 0) throw py::error_already_set();

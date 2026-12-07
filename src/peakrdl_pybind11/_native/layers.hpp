@@ -31,9 +31,13 @@ public:
     }
     uint64_t raw_read(uint64_t a, size_t w) { return inner->read(a, w); }
     uint64_t read(uint64_t a, size_t w) override {
+        if (!entries_.count(a)) return inner->read(a, w);
+        // A Python clock may invalidate or re-attach the cache. Look the entry
+        // up only after it returns, as below for the inner read.
+        double t = now();
         auto it = entries_.find(a);
         if (it == entries_.end()) return inner->read(a, w);
-        if (now() >= it->second.expiry) {
+        if (t >= it->second.expiry) {
             entries_.erase(it);
             return inner->read(a, w);
         }
