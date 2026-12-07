@@ -299,6 +299,28 @@ def test_write_once_policy_does_not_expect_second_write_to_take_effect(tmp_path)
     assert fields(result)["top.ctrl.value"]["status"] == "passed"
 
 
+class IgnoredWrites(PolicySimulator):
+    def _after_write(self, group, current, payload, already_written):
+        return current.copy()
+
+
+@pytest.mark.parametrize(
+    "effect,reset,status,ignored_status",
+    [("woclr", 255, "unchecked", "unchecked"), ("wot", 255, "unchecked", "unchecked"),
+     ("woset", 0, "passed", "failed"), (None, 0x5A, "passed", "failed")],
+)
+def test_write_once_probe_proves_only_bits_its_effective_write_changes(tmp_path, effect, reset, status, ignored_status):
+    # Only the first write takes effect. From reset=255 it writes zeros, which
+    # neither clears nor toggles a bit, so ignoring every write is indistinguishable.
+    onwrite = f" onwrite={effect};" if effect else ""
+    db = compile_db(tmp_path, f"addrmap top {{ reg {{ field {{ sw=rw1; hw=r; reset={reset};{onwrite} }} value[7:0]; }} ctrl; }};")
+    record = fields(run(db, PolicySimulator(db)))["top.ctrl.value"]
+    assert record["status"] == status
+    assert fields(run(db, IgnoredWrites(db)))["top.ctrl.value"]["status"] == ignored_status
+    if status == "unchecked":
+        assert "precondition" in record["reason"]
+
+
 class RawTransport(MasterBase):
     """Only the shared raw master contract, like a native module callback."""
 
