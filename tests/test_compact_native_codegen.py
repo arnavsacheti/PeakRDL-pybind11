@@ -68,14 +68,22 @@ def _build_and_import(tmp_path: Path, soc_name: str, split_bindings: int | None)
         cmake_prefix = os.pathsep.join((cmake_prefix, env["CMAKE_PREFIX_PATH"]))
     env["CMAKE_PREFIX_PATH"] = cmake_prefix
 
-    _run_checked(["cmake", "-S", str(output), "-B", str(build)], cwd=output, env=env)
+    _run_checked(
+        ["cmake", "-S", str(output), "-B", str(build), f"-DPython_EXECUTABLE={sys.executable}"],
+        cwd=output,
+        env=env,
+    )
     _run_checked(
         ["cmake", "--build", str(build), "--config", "Release"],
         cwd=output,
         env=env,
     )
 
-    extensions = [path for path in build.rglob(f"_{soc_name}_native*") if path.is_file()]
+    extensions = [
+        path
+        for path in build.rglob(f"_{soc_name}_native*")
+        if path.is_file() and path.suffix in (".so", ".pyd")
+    ]
     assert extensions, "native extension was not produced"
     package = output / soc_name
     shutil.copy2(extensions[0], package / extensions[0].name)

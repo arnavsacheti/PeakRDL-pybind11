@@ -100,7 +100,7 @@ class ReplayMismatchError(Exception):
             else:
                 message = (
                     f"replay mismatch: expected {expected['op']} @ "
-                    f"0x{expected['address']:x} width={expected['width']}, "
+                    f"0x{expected['address']:x} width={expected.get('width', 'unspecified')}, "
                     f"got {actual['op']} @ 0x{actual['address']:x} "
                     f"width={actual['width']}"
                 )

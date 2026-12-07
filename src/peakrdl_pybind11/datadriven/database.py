@@ -269,6 +269,8 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
             extra["reset"] = reset if isinstance(reset, int) else None
             if node.get_property("singlepulse"):
                 extra["singlepulse"] = True
+            if any(node.get_property(prop) for prop in ("hwclr", "hwset", "sticky", "stickybit", "counter")):
+                extra["is_volatile"] = True
             encode = node.get_property("encode")
             if encode is not None:
                 extra["encode"] = {name: int(member) for name, member in encode.__members__.items()}

@@ -17,6 +17,8 @@
 namespace py = pybind11;
 using namespace {{ soc_name }};
 
+{% include "capsule_master.hpp.jinja" %}
+
 // Trampoline class for Master to allow Python inheritance
 class PyMaster : public Master {
 public:
@@ -87,8 +89,13 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
         .def("write", &Master::write, "Write to address")
         .def("read_many", &Master::read_many, "Batch read")
         .def("write_many", &Master::write_many, "Batch write")
+        .def("__peakrdl_master_capsule__", &master_capsule)
         .def("__repr__", &Master::__repr__)
         .def("__str__", &Master::__repr__);
+
+    py::class_<CapsuleMaster, Master>(m, "CapsuleMaster", py::module_local())
+        .def(py::init<py::object>(), py::arg("master"))
+        .def("attach_soc", &CapsuleMaster::attach_soc);
 
     // Native C++ MockMaster: no Python in the read/write hot path. Fastest
     // option for tests, fixtures, and benchmarks where the storage is just
@@ -312,13 +319,13 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
     // Top-level SoC class
     py::class_<{{ soc_name }}_t, NodeBase>(m, "{{ soc_name }}_t", py::dynamic_attr())
         .def(py::init<>())
-        .def("attach_master", &{{ soc_name }}_t::attach_master,
-             // keep_alive<1, 2>: tie the Master object's Python lifetime to
-             // the SoC's, so callers can pass an inline temporary like
-             // ``soc.attach_master(wrap_master(MockMaster()))`` without the
-             // C++ raw pointer stored in NodeBase dangling on first access.
-             py::keep_alive<1, 2>(),
-             "Attach a master interface")
+        .def("attach_master", [](py::object self, py::object master) {
+            if (py::hasattr(master, "attach_soc")) master.attr("attach_soc")(self);
+            if (!py::isinstance<Master>(master) && py::hasattr(master, "__peakrdl_master_capsule__"))
+                master = py::cast(new CapsuleMaster(master), py::return_value_policy::take_ownership);
+            self.cast<{{ soc_name }}_t&>().attach_master(master.cast<Master*>());
+            self.attr("_peakrdl_master_owner") = master;
+        }, py::keep_alive<1, 2>(), py::arg("master"), "Attach a generated, native or Python master")
         .def("transaction", &{{ soc_name }}_t::transaction,
              "Open a cross-register write-batching transaction")
         {% for child in top_node.children() %}

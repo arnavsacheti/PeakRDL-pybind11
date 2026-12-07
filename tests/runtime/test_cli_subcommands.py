@@ -393,7 +393,12 @@ class TestStrictFields:
             "try:\n    from ._dummy_soc_native import *\n",
             "try:\n    pass\n",
         )
-        ns: dict[str, Any] = {"__name__": f"_strict_fields_test_{strict}"}
+
+        class DummySoc:
+            def attach_master(self, master: Any) -> None:
+                self.master = master
+
+        ns: dict[str, Any] = {"__name__": f"_strict_fields_test_{strict}", "dummy_soc_t": DummySoc}
         with warnings.catch_warnings(record=True) as collected:
             warnings.simplefilter("always")
             exec(compile(cleaned, "<runtime-test>", "exec"), ns)
