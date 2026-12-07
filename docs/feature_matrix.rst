@@ -677,6 +677,18 @@ These are the planned runtime surfaces, indexed for cross-reference.
        ``ReplayMaster``, ``RecordingMaster``, ``CallbackMaster``
      - implemented
      - All seven backends ship: ``MockMaster`` / ``CallbackMaster`` / the native ``MmapMaster`` (``templates/descriptors/base_classes.hpp.jinja``, ``templates/bindings_main.cpp.jinja``), ``RecordingMaster`` / ``ReplayMaster`` (``masters/recording_replay.py`` with a configurable ``FlushPolicy``), the behavioral ``SimMaster`` (``masters/sim.py``), plus ``OpenOCDMaster`` (``masters/openocd.py``) and ``SSHMaster`` (``masters/ssh.py``).
+   * - Build-free data backend
+     - ``peakrdl pybind11 --backend data``; ``datadriven.load(dir, master=...)``
+     - implemented
+     - ``datadriven/`` stores a numpy type/edge database (``registers.npz``) and serves lazy proxies: register/field/memory I/O, ``walk``/``find``, ``read_many``/``write_many``, NumPy snapshots. ``--backend auto`` (default) selects it above 5,000 distinct register paths. See :doc:`concepts/backends`.
+   * - Derived signoff suites
+     - ``python -m peakrdl_pybind11.signoff --rdl chip.rdl -o evidence``
+     - implemented
+     - ``signoff/`` derives reset and access-policy checks from the database, honours power/security-domain and skip UDPs, and writes JSON/JUnit evidence whose register/field accounting must close. See :doc:`concepts/signoff`.
+   * - Native middleware masters
+     - ``NativeRecordingMaster``, ``NativeReplayMaster``, ``NativeSimMaster``, ``NativeCachingLayer``, ``NativeObserverChain``
+     - implemented
+     - Optional prebuilt ``_native`` extension with Python fallbacks; works with both backends via a versioned C capsule ABI. See :doc:`concepts/native_middleware`.
    * - Per-region routing
      - ``soc.attach_master(master, where="peripherals.*")``
      - implemented

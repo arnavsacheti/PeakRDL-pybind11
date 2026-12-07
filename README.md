@@ -40,6 +40,8 @@ For non-clearing inspection of registers with read-side effects, use `peek()`. S
 
 ## Features
 
+- **Two backends, chosen for you** — `native` (generated C++ module, typed stubs, richest runtime) and `data` (build-free `registers.npz` database, flat cost from 1k to 1M registers: ~45 MB RSS, ~0.06 s import, ~0.9 µs/access). `--backend auto` (default) picks by design size. See [choosing a backend](docs/concepts/backends.rst).
+- **Derived signoff suites** — reset-value and access-policy checks generated from the RDL, power/security-domain and skip annotations, hardware-safe ordering, and JSON/JUnit evidence that accounts for every register and field exactly once. See [signoff](docs/concepts/signoff.rst).
 - **Hierarchy & discovery** — typed tree mirroring RDL. Navigate by attribute, by index, or by path string. `soc.find(0x4000_1004)`, `soc.walk(kind=Reg)`, `soc.find_by_name("control", glob=True)`.
 - **Atomic multi-field updates** — `modify(**fields)` is the canonical RMW; kwargs map to fields by name and are type-checked against generated `.pyi` stubs.
 - **Interrupts as a first-class group** — `INTR_STATE`/`INTR_ENABLE`/`INTR_TEST` trios are auto-detected and exposed as `InterruptGroup` nodes with `wait()`, `clear()`, `pending()`, `enable_all()`, ISR-friendly iteration, and an asyncio variant.
@@ -183,6 +185,21 @@ honor Python subclass overrides, and `.events` materializes a detached list.
 See [native middleware](docs/concepts/native_middleware.rst) for the stable capsule
 ABI, cache/observer contracts, build trade-offs and measured backend comparisons.
 
+
+### Signoff
+
+Reset-value and software-access-policy checks are derived from the same database the data backend uses; no per-register tests and no C++ build:
+
+```bash
+# Self-test the suite against the policy-aware simulator
+python -m peakrdl_pybind11.signoff --rdl chip.rdl -o evidence
+
+# Against hardware: explicit master factory, reads first, writes/destructive reads opt-in
+python -m peakrdl_pybind11.signoff --db out_dir --hardware \
+    --master lab.transport:connect --no-side-effects -o observations
+```
+
+`evidence/signoff.json` and `signoff.xml` (JUnit) hold one final record per register and field (`passed`, `failed`, `skipped`, or `unchecked`, each with a reason), tied to the RDL path, absolute address, source hashes and revision. The run fails if `passed + failed + skipped + unchecked` does not equal the database totals. A 1M-register run against the simulator takes about 0.25 s. The simulator checks the suite and transport, not silicon; unobservable or unsafe-to-probe fields are reported `unchecked`, never silently passed. Full options, domain/skip UDPs and hardware-safety rules are in [signoff](docs/concepts/signoff.rst).
 
 ### Python API
 
