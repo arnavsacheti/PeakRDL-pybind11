@@ -13,43 +13,46 @@ Benchmarks should be run on a consistent system. Record:
 
 ## Export Performance Benchmarks
 
-### Typical Results (Reference System: Ubuntu Linux, 8-core CPU)
+### Measured Results (Apple M3 Max, 14 cores)
+
+Measured on December 6, 2026 on an Apple M3 Max (macOS 27, CPython 3.13.2, pytest-benchmark 5.3.1) at main 53df797 with #149 and #150 merged, with `pytest benchmarks/test_benchmarks.py --benchmark-only`. Each time covers SystemRDL compile, elaboration and a full-profile export.
 
 | Test Case | Min (ms) | Mean (ms) | Max (ms) | Registers | Complexity |
 |-----------|----------|-----------|----------|-----------|------------|
-| Simple | 30-35 | 32-35 | 40-45 | 3 | Baseline |
-| Medium | 45-50 | 46-52 | 70-80 | ~20 | 4 peripherals |
-| Large | 90-110 | 100-125 | 140-160 | ~70 | 15+ peripherals |
-| Large + Splitting | 95-115 | 115-130 | 160-175 | ~70 | Split every 10 |
-| Large + Hierarchical | 125-145 | 145-160 | 195-215 | ~70 | Split by hierarchy |
-| Realistic MCU | 780-850 | 830-870 | 880-920 | ~288 | Real-world MCU |
-| Realistic MCU + Splitting | 820-880 | 920-970 | 1000-1050 | ~288 | Split every 50 |
+| Simple | 77 | 82 | 87 | 3 | Baseline |
+| Medium | 103 | 108 | 116 | 16 | 4 peripherals |
+| Large | 192 | 201 | 209 | 83 | 16 peripherals |
+| Large + Splitting | 223 | 236 | 259 | 83 | Split every 10 |
+| Large + Hierarchical | 237 | 253 | 295 | 83 | Split by hierarchy |
+| Realistic MCU | 1,162 | 1,205 | 1,277 | 288 | Real-world MCU |
+| Realistic MCU + Splitting | 1,245 | 1,388 | 1,586 | 288 | Split every 50 |
 
 ### Observations
 
-1. **Linear Scaling**: Export time scales roughly linearly with register count
-2. **Splitting Overhead**: Split bindings add 5-15% overhead due to additional file generation
-3. **Hierarchical Impact**: Hierarchical splitting is slightly slower but provides better organization
+1. **Fixed cost**: even the 3-register map takes about 80 ms
+2. **Splitting Overhead**: Split bindings add 15-26% export time here
+3. **Hierarchical Impact**: Hierarchical splitting exported slightly slower than count splitting (253 vs 236 ms for the large map)
 
 ### Scalability Results
 
 | Register Count | Mean Export Time (ms) | Time per Register (ms) |
 |----------------|----------------------|------------------------|
-| 3 (simple) | 32-35 | 10.7-11.7 |
-| 10 | 34-36 | 3.4-3.6 |
-| 20 (medium) | 46-52 | 2.3-2.6 |
-| 50 | 60-65 | 1.2-1.3 |
-| 70 (large) | 100-125 | 1.4-1.8 |
-| 100 | 95-105 | 0.95-1.05 |
-| 288 (realistic) | 830-870 | 2.9-3.0 |
+| 3 (simple) | 82 | 27.3 |
+| 10 | 147 | 14.7 |
+| 16 (medium) | 108 | 6.8 |
+| 50 | 274 | 5.5 |
+| 83 (large) | 201 | 2.4 |
+| 100 | 395 | 3.9 |
+| 288 (realistic) | 1,205 | 4.2 |
+| 10,000 (100 regfiles x 100, split by hierarchy; marked `slow`) | 26,526 | 2.7 |
 
-**Conclusion**: The exporter becomes more efficient per-register as designs scale up, likely due to fixed overhead amortization.
+**Conclusion**: Fixed overhead dominates small maps. Per-register cost then depends on how many distinct register types and fields a map has, not only on its register count: in the synthetic 10/50/100-register series every register has its own type, and each additional register adds about 2.8 ms.
 
 ## Memory Usage
 
-| Test Case | Peak Memory (MB) | Notes |
-|-----------|------------------|-------|
-| Large Export | 5-10 | Includes RDL compilation + export |
+| Test Case | Peak Memory | Notes |
+|-----------|-------------|-------|
+| Large Export | 7.0 MiB traced (tracemalloc); 67 MiB process RSS | Includes RDL compilation + export |
 
 Memory usage is modest, well within typical development environments.
 
@@ -60,54 +63,57 @@ Memory usage is modest, well within typical development environments.
 - CMake 3.15+
 - C++11 compiler
 
-### Expected Build Times (Reference: 8-core CPU, parallel build)
+### Measured Build Times (Apple M3 Max, `python -m build`)
+
+Means of five runs each, including creation of the isolated build environment:
 
 | Distribution Type | Simple | Medium | Large | Notes |
 |-------------------|--------|--------|-------|-------|
-| Source (sdist) | 5-10s | 10-15s | 15-25s | Tar.gz creation |
-| Wheel | 8-15s | 15-30s | 30-90s | C++ compilation |
+| Source (sdist) | 2.1 s | 2.1 s | 2.1 s | Tar.gz creation |
+| Wheel | 6.8 s | 9.0 s | 9.5 s | C++ compilation (large: split every 10) |
 
 **Build Time Factors**:
-1. **CPU Cores**: More cores = faster parallel compilation
-2. **Compiler**: GCC, Clang, MSVC have different performance
-3. **Split Bindings**: Can significantly speed up builds via parallelism
-4. **Optimization Level**: -O1 vs -O3 affects compile time
+1. **Distinct register types**: one C++ class and binding per structural register type
+2. **CPU Cores**: More cores = faster parallel compilation of split files
+3. **Split Bindings**: Speed up builds of maps with many register types
+4. **Optimization Level**: -O1 (default) vs -O3 affects compile time
 
 ### Compilation Optimization Impact
 
-From split bindings on large projects:
-- **No split** (single file): 60-120s compilation
-- **Split by hierarchy**: 30-60s compilation (2x faster)
-- **Split by count** (every 10): 25-50s compilation (2.5x faster)
+Clean CMake Release builds of `realistic_mcu.rdl` (288 registers, 117 register types) at `-j 14`, medians of three:
+- **No split** (one bindings file): 41.8 s
+- **Split by count** (default, 100 types per file; 3 files): 28.9 s (1.4x faster)
+- **Split by count** (30 types per file; 5 files): 13.1 s (3.2x faster)
+- **Split by hierarchy** (14 files): 14.1 s (3.0x faster)
 
-Parallel compilation (`make -j8`) is most effective with split bindings.
+Splitting does not change the build of a map with a single register type (flat 1,024 registers: 6.3-6.5 s in every mode). See [COMPILATION_OPTIMIZATIONS.md](../COMPILATION_OPTIMIZATIONS.md).
 
 ## Performance Recommendations
 
 ### For Small Projects (< 20 registers)
 - No need for split bindings
-- Export time: negligible (< 50ms)
-- Build time: fast (< 15s)
+- Export time: ~80-110 ms (simple.rdl, medium.rdl)
+- Build time: ~7-9 s for a wheel
 - **Recommendation**: Use default settings
 
 ### For Medium Projects (20-100 registers)
-- Consider split bindings for faster compilation
-- Export time: acceptable (50-150ms)
-- Build time: moderate (15-60s)
+- Split bindings matter once there are many distinct register types
+- Export time: ~0.2-0.4 s (large.rdl: 201 ms; synthetic 100 registers: 395 ms)
+- Build time: ~9.5 s for a wheel of large.rdl (83 registers, 36 register types)
 - **Recommendation**: Use `--split-by-hierarchy` for cleaner organization
 
 ### For Large Projects (100+ registers)
-- Always use split bindings
-- Export time: still fast (100-300ms)
-- Build time: significant benefit from splitting (2-3x faster)
-- **Recommendation**: Use `--split-bindings 50` or `--split-by-hierarchy`
+- Split bindings help maps with many distinct register types (the default splits above 100)
+- Export time: ~0.4-1.4 s up to 288 registers
+- Build time: realistic_mcu.rdl drops from 41.8 s (one bindings file) to 13.1 s with `--split-bindings 30`
+- **Recommendation**: Use `--split-bindings` with files of similar size, or `--split-by-hierarchy`
 
 ### For Real-World MCU/SoC Projects (200-400+ registers)
-- Split bindings are essential
-- Export time: under 1 second (700-1000ms)
-- Build time: 1-3 minutes with split bindings
-- **Recommendation**: Use `--split-bindings 30-50` for optimal balance
-- Consider hierarchical splitting if design has clear module boundaries
+- Split bindings are essential when register types are mostly distinct
+- Export time: ~1.2-1.4 s for realistic_mcu.rdl (288 registers)
+- Build time: 13-42 s for a clean CMake build at `-j 14`, depending on split mode; 31.8 s for a default wheel
+- **Recommendation**: `--split-bindings 30` gave the shortest build for realistic_mcu.rdl (117 register types); `--split-by-hierarchy` was close (14.1 s)
+- For maps far beyond this size, consider the build-free data backend
 
 ## Interpreting Benchmark Statistics
 
@@ -193,10 +199,10 @@ See `benchmarks/README.md` for guide on adding:
 
 Based on benchmarks, the project aims to:
 
-1. **Export**: < 1ms per register (currently ~1ms for large designs)
-2. **Build**: < 1s per register with split bindings
-3. **Memory**: < 100MB for designs with 1000+ registers
-4. **Scalability**: Linear or better scaling to 1000+ registers
+1. **Export**: < 1ms per register (currently 2.4 ms for large.rdl and 4.2 ms for realistic_mcu.rdl, including SystemRDL compile)
+2. **Build**: < 1s per register with split bindings (realistic_mcu.rdl: 0.05-0.15 s per register for a clean CMake build at `-j 14`)
+3. **Memory**: < 100MB for designs with 1000+ registers (the 1,000-register scale-envelope export peaks at 79 MiB RSS)
+4. **Scalability**: Linear or better scaling to 1000+ registers (scale-envelope export: 0.18 s at 1,000 registers, 13.3 s at 100,001)
 
 ## Reporting Performance Issues
 

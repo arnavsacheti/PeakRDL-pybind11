@@ -40,6 +40,8 @@ For non-clearing inspection of registers with read-side effects, use `peek()`. S
 
 ## Features
 
+- **Two backends, chosen for you** — `native` (generated C++ module, typed stubs, richest runtime) and `data` (build-free `registers.npz` database, flat cost from 1k to 1M registers: ~52-55 MB RSS, ~0.1 s import, ~0.73-0.94 µs read / ~0.23-0.42 µs write on an Apple M3 Max). `--backend auto` (default) picks by design size. See [choosing a backend](docs/concepts/backends.rst).
+- **Derived signoff suites** — reset-value and access-policy checks generated from the RDL, power/security-domain and skip annotations, hardware-safe ordering, and JSON/JUnit evidence that accounts for every register and field exactly once. See [signoff](docs/concepts/signoff.rst).
 - **Hierarchy & discovery** — typed tree mirroring RDL. Navigate by attribute, by index, or by path string. `soc.find(0x4000_1004)`, `soc.walk(kind=Reg)`, `soc.find_by_name("control", glob=True)`.
 - **Atomic multi-field updates** — `modify(**fields)` is the canonical RMW; kwargs map to fields by name and are type-checked against generated `.pyi` stubs.
 - **Interrupts as a first-class group** — `INTR_STATE`/`INTR_ENABLE`/`INTR_TEST` trios are auto-detected and exposed as `InterruptGroup` nodes with `wait()`, `clear()`, `pending()`, `enable_all()`, ISR-friendly iteration, and an asyncio variant.
@@ -123,7 +125,7 @@ peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --ge
 - `--split-bindings COUNT` — split bindings into multiple files when the number of distinct structural register types exceeds COUNT. Default: 100. Set to 0 to disable. Ignored when `--split-by-hierarchy` is used.
 - `--split-by-hierarchy` — group each register type with its first addrmap/regfile instance for parallel compilation.
 
-For large register maps, compilation can be slow. PeakRDL-pybind11 emits CMake projects that compile split files in parallel and uses `-O1` even for debug builds to reduce template-heavy build times — see [`COMPILATION_OPTIMIZATIONS.md`](COMPILATION_OPTIMIZATIONS.md) for the full breakdown.
+For large register maps, compilation can be slow. PeakRDL-pybind11 emits one C++ class per structural register type and a CMake project that compiles split binding files in parallel, at `-O1` and without LTO by default — see [`COMPILATION_OPTIMIZATIONS.md`](COMPILATION_OPTIMIZATIONS.md) for the measured effect of each option.
 
 Native output profiles and their artifact overrides are ignored when explicit or automatic backend selection chooses `data`; that backend always emits the same `registers.npz` database.
 
@@ -183,6 +185,21 @@ honor Python subclass overrides, and `.events` materializes a detached list.
 See [native middleware](docs/concepts/native_middleware.rst) for the stable capsule
 ABI, cache/observer contracts, build trade-offs and measured backend comparisons.
 
+
+### Signoff
+
+Reset-value and software-access-policy checks are derived from the same database the data backend uses; no per-register tests and no C++ build:
+
+```bash
+# Self-test the suite against the policy-aware simulator
+python -m peakrdl_pybind11.signoff --rdl chip.rdl -o evidence
+
+# Against hardware: explicit master factory, reads first, writes/destructive reads opt-in
+python -m peakrdl_pybind11.signoff --db out_dir --hardware \
+    --master lab.transport:connect --no-side-effects -o observations
+```
+
+`evidence/signoff.json` and `signoff.xml` (JUnit) hold one final record per register and field (`passed`, `failed`, `skipped`, or `unchecked`, each with a reason), tied to the RDL path, absolute address, source hashes and revision. The run fails if `passed + failed + skipped + unchecked` does not equal the database totals. Against the simulator, the checks for 1,048,576 registers (4,194,304 fields) take about 0.29 s and 228 MiB peak RSS on an Apple M3 Max; writing their evidence (1.1 GB of JSON, 1.2 GB of JUnit XML) takes another ~35 s, so a CLI run from a saved database takes about 37 s. The simulator checks the suite and transport, not silicon; unobservable or unsafe-to-probe fields are reported `unchecked`, never silently passed. Full options, domain/skip UDPs and hardware-safety rules are in [signoff](docs/concepts/signoff.rst).
 
 ### Python API
 

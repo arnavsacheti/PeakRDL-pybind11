@@ -15,14 +15,14 @@ OpenTitan is an open-source silicon root of trust project with extensive, well-d
 - Format: Hjson (JSON for humans)
 - Complexity: Varies from simple GPIO to complex cryptographic modules
 
-**Notable IP Blocks**:
-- `aes`: AES encryption engine (~50 registers)
-- `gpio`: General Purpose I/O (~10 registers)
-- `uart`: UART controller (~15 registers)
-- `spi_device`: SPI device controller (~40 registers)
-- `hmac`: HMAC engine (~30 registers)
-- `otbn`: OpenTitan Big Number accelerator (~20 registers)
-- `rv_timer`: RISC-V timer (~30 registers)
+**Notable IP Blocks** (register counts after `test_ot/hjson_to_rdl.py` expands multiregs, OpenTitan revision 269ce1b, December 2026):
+- `aes`: AES encryption engine (35 registers)
+- `gpio`: General Purpose I/O (114 registers in `gpio0`)
+- `uart`: UART controller (13 registers)
+- `spi_device`: SPI device controller (73 registers)
+- `hmac`: HMAC engine (59 registers)
+- `otbn`: OpenTitan Big Number accelerator (15 registers)
+- `rv_timer`: RISC-V timer (10 registers)
 
 **Conversion to SystemRDL**:
 OpenTitan uses the `reggen` tool which can export to SystemRDL format. However, direct conversion may require manual adjustments.
@@ -235,16 +235,17 @@ def test_export_opentitan_gpio(self, benchmark, benchmark_dir):
     benchmark(export_gpio)
 ```
 
-## Performance Expectations
+## Measured Performance
 
-Based on typical real-world designs:
+Measured on an Apple M3 Max (14 cores, CPython 3.13.2) on December 6, 2026. Export is SystemRDL compile, elaboration and export (pytest-benchmark mean for the in-repo files); build is `python -m build --wheel` for the in-repo files and `pip install .` for OpenTitan (see `test_ot/README.md`):
 
-| Design Size | Register Count | Export Time (estimate) | Build Time (estimate) |
-|-------------|----------------|------------------------|------------------------|
-| Small IP | 5-20 | < 50ms | 5-10s |
-| Medium IP | 20-50 | 50-150ms | 10-30s |
-| Large IP | 50-100 | 150-300ms | 30-60s |
-| Full SoC | 200+ | 300-1000ms | 60-300s |
+| Design | Register Count | Export Time | Build Time |
+|--------|----------------|-------------|------------|
+| `simple.rdl` | 3 | 82ms | 6.8s |
+| `medium.rdl` | 16 | 108ms | 9.0s |
+| `large.rdl` | 83 | 201ms | 9.5s |
+| `realistic_mcu.rdl` | 288 | 1.2s | 31.8s |
+| OpenTitan `top_earlgrey` (2,463 register types) | 3,504 | 4.6s (`run_export.py`) | 6m 49s |
 
 Note: Build times depend heavily on:
 - CPU cores available

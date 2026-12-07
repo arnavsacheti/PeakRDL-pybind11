@@ -102,6 +102,7 @@ in one place -- is available as a single document.
    :maxdepth: 1
    :caption: Concepts
 
+   concepts/backends
    concepts/hierarchy
    concepts/values_and_io
    concepts/widgets

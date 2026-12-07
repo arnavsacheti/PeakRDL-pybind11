@@ -208,7 +208,8 @@ def _render_pipeline(releases: list[dict]) -> str:
         920,
         570,
         "Generation and build cost across PeakRDL-pybind11 releases",
-        "Four line charts compare generation time, wheel build time, generation peak memory, and build peak memory from v0.2.0 through v0.8.5.",
+        "Four line charts compare generation time, wheel build time, generation peak memory, and build "
+        f"peak memory from {releases[0]['ref']} through {releases[-1]['ref']}.",
     )
     panels = (
         (20, 12, "RDL to sources", "milliseconds", [("Generation", "generation_ms", "series-a")]),
@@ -250,7 +251,8 @@ def _render_runtime_and_size(releases: list[dict]) -> str:
         920,
         300,
         "Runtime access latency and artifact size across PeakRDL-pybind11 releases",
-        "Two line charts compare register read and write latency and generated source and wheel size from v0.2.0 through v0.8.5.",
+        "Two line charts compare register read and write latency and generated source and wheel size "
+        f"from {releases[0]['ref']} through {releases[-1]['ref']}.",
     )
     parts.extend(
         _chart(
