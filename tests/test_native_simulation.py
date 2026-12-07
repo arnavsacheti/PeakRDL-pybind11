@@ -32,9 +32,18 @@ addrmap middleware_soc {
 """
 
 
-def compile_soc(tmp_path):
+SWAPPED_RDL = """
+addrmap swapped_soc {
+    reg { field { sw=rw; hw=r; onwrite=woset; } f[31:0]; } a @ 0;
+    reg { field { sw=rw; hw=r; onread=rset; } f[31:0]; } b @ 4;
+    reg { field { sw=rw; hw=r; onwrite=wzc; } f[31:0]; } c @ 8;
+};
+"""
+
+
+def compile_soc(tmp_path, rdl=RDL):
     source = tmp_path / "middleware.rdl"
-    source.write_text(RDL)
+    source.write_text(rdl)
     compiler = RDLCompiler()
     compiler.compile_file(str(source))
     return compiler.elaborate()
@@ -140,3 +149,44 @@ def test_reattachment_during_inner_read_keeps_the_write_model(sim_cls):
     assert transport.read(0, 1) == 0xF0
     sim.write(0, 0x0F, 1)  # the new SoC has no model at address 0: a plain write
     assert transport.read(0, 1) == 0x0F
+
+
+def reentrant_sim_trace(sim_cls, socs, seed):
+    """One random script whose transport re-attaches different SoCs mid-access."""
+    rng = random.Random(seed)
+    trace = []
+
+    class Transport(MockMaster):
+        def read(self, address, width):
+            value = super().read(address, width)
+            if rng.random() < 0.3:
+                index = rng.randrange(len(socs))
+                trace.append(("attach", index))
+                sim.attach_soc(socs[index])
+            trace.append(("bus-read", address, width, value))
+            return value
+
+        def write(self, address, value, width):
+            trace.append(("bus-write", address, value, width))
+            super().write(address, value, width)
+
+    sim = sim_cls(Transport(), soc=socs[0])
+    for _ in range(300):
+        address, width = rng.choice((0, 4, 8, 12)), rng.choice((1, 4))
+        if rng.randrange(2):
+            sim.write(address, rng.getrandbits(32), width)
+        else:
+            trace.append(("read", address, sim.read(address, width)))
+    return trace
+
+
+def test_reentrant_attachment_matches_python(tmp_path):
+    # Every access may re-attach a different SoC from inside the transport.
+    socs = [
+        create(build_database(compile_soc(tmp_path))),
+        create(build_database(compile_soc(tmp_path, SWAPPED_RDL))),
+        SimpleNamespace(),
+    ]
+    for seed in range(8):
+        native = reentrant_sim_trace(NativeSimMaster, socs, seed)
+        assert native == reentrant_sim_trace(PythonSimMaster, socs, seed)
