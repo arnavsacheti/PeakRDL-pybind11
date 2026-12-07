@@ -179,7 +179,11 @@ inline py::dict event_dict(const Event &e) {
 }
 inline py::list event_list(const std::vector<Event> &events) {
     py::list out;
-    for (const auto &e : events) out.append(event_dict(e));
+    // Index and copy: an allocation may run a finalizer that records or clears.
+    for (size_t i = 0; i < events.size(); ++i) {
+        Event e = events[i];
+        out.append(event_dict(e));
+    }
     return out;
 }
 class Recording : public MiddlewareMaster {

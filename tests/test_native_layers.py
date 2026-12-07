@@ -469,3 +469,56 @@ def test_reentrant_clock_and_transport_match_python(tmp_path):
         native = reentrant_cache_trace(NativeCachingLayer, soc, seed)
         assert native == reentrant_cache_trace(PythonCachingLayer, soc, seed)
 
+
+class Finalizing:
+    """A hook or predicate whose finalizer re-enters the chain that held it."""
+
+    def __init__(self, on_release):
+        self.on_release = on_release
+
+    def __call__(self, event):
+        return True
+
+    def __del__(self):
+        self.on_release()
+
+
+@pytest.mark.parametrize("layer_cls", [NativeObserverChain, PythonObserverChain])
+def test_hook_finalizer_may_reenter_clear(layer_cls):
+    chain = layer_cls(NativeMockMaster())
+    late = []
+
+    def extra(event):
+        late.append(event.value)
+
+    chain.add_read(lambda event: None)
+    chain.add_read(Finalizing(lambda: chain.add_read(extra)))
+    chain.add_read(lambda event: None)
+    chain.clear()
+    assert chain.read_hooks == (extra,)
+    chain.write(0, 5, 4)
+    assert chain.read(0, 4) == 5
+    assert late == [5]
+
+
+@pytest.mark.parametrize("layer_cls", [NativeObserverChain, PythonObserverChain])
+def test_predicate_finalizer_may_reenter_remove(layer_cls):
+    chain = layer_cls(NativeMockMaster())
+
+    def first(event):
+        pass
+
+    def removed(event):
+        pass
+
+    def last(event):
+        pass
+
+    def extra(event):
+        pass
+
+    chain.add_read(first)
+    chain.add_read(removed, where=Finalizing(lambda: chain.add_read(extra)))
+    chain.add_read(last)
+    assert chain.remove_read(removed)
+    assert chain.read_hooks == (first, last, extra)

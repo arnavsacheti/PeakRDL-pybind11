@@ -73,7 +73,12 @@ class Observers : public MiddlewareMaster {
     }
     bool remove(std::vector<Subscription> &hooks, py::handle hook) {
         for (auto it = hooks.begin(); it != hooks.end(); ++it)
-            if (it->hook.is(hook)) { hooks.erase(it); return true; }
+            if (it->hook.is(hook)) {
+                // Release after erasing: a finalizer may re-enter this chain.
+                Subscription removed = std::move(*it);
+                hooks.erase(it);
+                return true;
+            }
         return false;
     }
     void dispatch(std::vector<Subscription> &hooks, bool write, uint64_t address, uint64_t value) {
@@ -106,18 +111,26 @@ public:
     py::object add_write(py::object fn, py::object where) { return add(writes_, fn, where); }
     bool remove_read(py::object fn) { return remove(reads_, fn); }
     bool remove_write(py::object fn) { return remove(writes_, fn); }
-    void clear() { reads_.clear(); writes_.clear(); }
+    static void release(std::vector<Subscription> &hooks) {
+        // Python list.clear() order: empty the member first, then drop references
+        // from the back. A hook's finalizer may re-enter add/remove/clear.
+        std::vector<Subscription> released;
+        released.swap(hooks);
+        while (!released.empty()) released.pop_back();
+    }
+    void clear() { release(reads_); release(writes_); }
     size_t size() const { return reads_.size() + writes_.size(); }
-    py::tuple read_hooks() const {
-        py::tuple out(reads_.size());
-        for (size_t i = 0; i < reads_.size(); ++i) out[i] = reads_[i].hook;
+    static py::tuple hooks_tuple(const std::vector<Subscription> &hooks) {
+        // Snapshot first: allocating the tuple may run a finalizer that edits hooks.
+        std::vector<py::object> snapshot;
+        snapshot.reserve(hooks.size());
+        for (const auto &s : hooks) snapshot.push_back(s.hook);
+        py::tuple out(snapshot.size());
+        for (size_t i = 0; i < snapshot.size(); ++i) out[i] = snapshot[i];
         return out;
     }
-    py::tuple write_hooks() const {
-        py::tuple out(writes_.size());
-        for (size_t i = 0; i < writes_.size(); ++i) out[i] = writes_[i].hook;
-        return out;
-    }
+    py::tuple read_hooks() const { return hooks_tuple(reads_); }
+    py::tuple write_hooks() const { return hooks_tuple(writes_); }
     void after_read(uint64_t a, uint64_t v, size_t) override { dispatch(reads_, false, a, v); }
     void after_write(uint64_t a, uint64_t v, size_t) override { dispatch(writes_, true, a, v); }
 };
