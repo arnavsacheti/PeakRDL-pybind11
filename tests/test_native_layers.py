@@ -356,3 +356,169 @@ def test_failed_routed_attachment_is_retried(tmp_path):
         soc.attach_master(router)
     soc.attach_master(router)
     assert flaky.attached == [soc]
+
+
+@pytest.mark.parametrize("layer_cls", [NativeCachingLayer, PythonCachingLayer])
+def test_read_before_a_restarted_window_never_fills_it(layer_cls):
+    restart = []
+
+    class Transport(MockMaster):
+        def read(self, address, width):
+            value = super().read(address, width)
+            if restart:
+                restart.clear()
+                self.memory[address] = 2
+                layer.invalidate_cache()
+                layer.cache_for(address, 10)  # same expiry under the frozen clock
+            return value
+
+    bus = Transport()
+    bus.memory[0] = 1
+    layer = layer_cls(bus, clock=lambda: 0.0)
+    layer.cache_for(0, 10)
+    restart.append(True)
+    assert layer.read(0, 4) == 1
+    assert layer.read(0, 4) == 2
+
+
+@pytest.mark.parametrize("layer_cls", [NativeCachingLayer, PythonCachingLayer])
+def test_cache_for_checks_policy_after_its_clock(tmp_path, layer_cls):
+    # A clock that attaches the SoC makes the clear-on-read register at 0
+    # uncacheable before the window would start.
+    soc = create(build_database(compile_soc(tmp_path)))
+    attach = [True]
+
+    def clock():
+        if attach:
+            attach.clear()
+            layer.attach_soc(soc)
+        return 0.0
+
+    layer = layer_cls(NativeMockMaster(), clock=clock)
+    with pytest.raises(NotSupportedError):
+        layer.cache_for(0, 10)
+
+
+def reentrant_cache_trace(layer_cls, soc, seed):
+    """One random script whose clock and transport re-enter the cache layer."""
+    rng = random.Random(seed)
+    now, nested, trace = [0.0], [False], []
+    addresses = (0, 4, 8)  # 0 is clear-on-read: uncacheable once soc is attached
+
+    def cache(address):
+        try:
+            layer.cache_for(address, rng.choice((1.0, 4.0)))
+        except NotSupportedError:
+            trace.append(("blocked", address))
+
+    def reenter(source):
+        if nested[0] or rng.random() >= 0.15:
+            return
+        nested[0] = True  # one level: a nested cache_for reads the clock again
+        try:
+            action = rng.randrange(5)
+            trace.append((source, action))
+            if action == 0:
+                layer.invalidate_cache()
+            elif action == 1:
+                layer.invalidate_cache(rng.choice(addresses))
+            elif action == 2:
+                cache(rng.choice(addresses))
+            elif action == 3:
+                layer.attach_soc(soc)
+            else:
+                bus.memory[rng.choice(addresses)] = rng.randrange(256)
+        finally:
+            nested[0] = False
+
+    class Transport(MockMaster):
+        def read(self, address, width):
+            value = super().read(address, width)
+            trace.append(("bus-read", address, width, value))
+            reenter("transport")
+            return value
+
+        def write(self, address, value, width):
+            trace.append(("bus-write", address, value, width))
+            super().write(address, value, width)
+
+    def clock():
+        reenter("clock")
+        return now[0]
+
+    bus = Transport()
+    layer = layer_cls(bus, clock=clock)
+    for _ in range(400):
+        address, op = rng.choice(addresses), rng.randrange(20)
+        if op < 4:
+            cache(address)
+        elif op < 6:
+            layer.write(address, rng.randrange(256), 4)
+        elif op < 8:
+            now[0] += rng.choice((0.25, 1.0))
+        elif op < 9:
+            layer.invalidate_cache(address)
+        else:
+            trace.append(("read", address, layer.read(address, rng.choice((1, 4, 4, 4)))))
+    return trace
+
+
+def test_reentrant_clock_and_transport_match_python(tmp_path):
+    soc = create(build_database(compile_soc(tmp_path)))
+    for seed in range(8):
+        native = reentrant_cache_trace(NativeCachingLayer, soc, seed)
+        assert native == reentrant_cache_trace(PythonCachingLayer, soc, seed)
+
+
+class Finalizing:
+    """A hook or predicate whose finalizer re-enters the chain that held it."""
+
+    def __init__(self, on_release):
+        self.on_release = on_release
+
+    def __call__(self, event):
+        return True
+
+    def __del__(self):
+        self.on_release()
+
+
+@pytest.mark.parametrize("layer_cls", [NativeObserverChain, PythonObserverChain])
+def test_hook_finalizer_may_reenter_clear(layer_cls):
+    chain = layer_cls(NativeMockMaster())
+    late = []
+
+    def extra(event):
+        late.append(event.value)
+
+    chain.add_read(lambda event: None)
+    chain.add_read(Finalizing(lambda: chain.add_read(extra)))
+    chain.add_read(lambda event: None)
+    chain.clear()
+    assert chain.read_hooks == (extra,)
+    chain.write(0, 5, 4)
+    assert chain.read(0, 4) == 5
+    assert late == [5]
+
+
+@pytest.mark.parametrize("layer_cls", [NativeObserverChain, PythonObserverChain])
+def test_predicate_finalizer_may_reenter_remove(layer_cls):
+    chain = layer_cls(NativeMockMaster())
+
+    def first(event):
+        pass
+
+    def removed(event):
+        pass
+
+    def last(event):
+        pass
+
+    def extra(event):
+        pass
+
+    chain.add_read(first)
+    chain.add_read(removed, where=Finalizing(lambda: chain.add_read(extra)))
+    chain.add_read(last)
+    assert chain.remove_read(removed)
+    assert chain.read_hooks == (first, last, extra)

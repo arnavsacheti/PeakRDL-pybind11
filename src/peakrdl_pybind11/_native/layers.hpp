@@ -4,9 +4,12 @@
 
 namespace peakrdl {
 class Cache : public MiddlewareMaster {
-    struct Entry { double expiry; uint64_t value; size_t width; bool populated; };
+    // ``version`` names one window state. A read that re-entered Python fills
+    // only the state it started from, as the Python fallback's tuple identity.
+    struct Entry { double expiry; uint64_t value; size_t width; bool populated; uint64_t version; };
     std::unordered_map<uint64_t, Entry> entries_;
     std::unordered_set<uint64_t> blocked_;
+    uint64_t versions_ = 0;
     py::object clock_, unsupported_;
     double now() { return clock_.is_none() ? seconds() : clock_().cast<double>(); }
 public:
@@ -18,12 +21,15 @@ public:
         entries_.clear();
     }
     void cache_for(uint64_t address, double duration) {
+        // The clock may re-enter (attach_soc, invalidate): read it before the
+        // policy check and before taking a reference into the map.
+        double expiry = now() + duration;
         if (blocked_.count(address)) {
             auto error = unsupported_("cannot cache destructive or volatile register at " + std::to_string(address));
             PyErr_SetObject(unsupported_.ptr(), error.ptr());
             throw py::error_already_set();
         }
-        entries_[address] = {now() + duration, 0, 0, false};
+        entries_[address] = {expiry, 0, 0, false, ++versions_};
     }
     void invalidate(py::object address) {
         if (address.is_none()) entries_.clear();
@@ -42,13 +48,13 @@ public:
             return inner->read(a, w);
         }
         if (it->second.populated && it->second.width == w) return it->second.value;
-        double expiry = it->second.expiry;
+        Entry window = it->second;
         uint64_t value = inner->read(a, w);
         // Inner transports may re-enter Python and mutate the cache. Never
         // retain an unordered_map iterator across such a call.
         it = entries_.find(a);
-        if (it != entries_.end() && it->second.expiry == expiry)
-            it->second = {expiry, value, w, true};
+        if (it != entries_.end() && it->second.version == window.version)
+            it->second = {window.expiry, value, w, true, ++versions_};
         return value;
     }
     void write(uint64_t a, uint64_t v, size_t w) override {
@@ -67,7 +73,12 @@ class Observers : public MiddlewareMaster {
     }
     bool remove(std::vector<Subscription> &hooks, py::handle hook) {
         for (auto it = hooks.begin(); it != hooks.end(); ++it)
-            if (it->hook.is(hook)) { hooks.erase(it); return true; }
+            if (it->hook.is(hook)) {
+                // Release after erasing: a finalizer may re-enter this chain.
+                Subscription removed = std::move(*it);
+                hooks.erase(it);
+                return true;
+            }
         return false;
     }
     void dispatch(std::vector<Subscription> &hooks, bool write, uint64_t address, uint64_t value) {
@@ -100,18 +111,26 @@ public:
     py::object add_write(py::object fn, py::object where) { return add(writes_, fn, where); }
     bool remove_read(py::object fn) { return remove(reads_, fn); }
     bool remove_write(py::object fn) { return remove(writes_, fn); }
-    void clear() { reads_.clear(); writes_.clear(); }
+    static void release(std::vector<Subscription> &hooks) {
+        // Python list.clear() order: empty the member first, then drop references
+        // from the back. A hook's finalizer may re-enter add/remove/clear.
+        std::vector<Subscription> released;
+        released.swap(hooks);
+        while (!released.empty()) released.pop_back();
+    }
+    void clear() { release(reads_); release(writes_); }
     size_t size() const { return reads_.size() + writes_.size(); }
-    py::tuple read_hooks() const {
-        py::tuple out(reads_.size());
-        for (size_t i = 0; i < reads_.size(); ++i) out[i] = reads_[i].hook;
+    static py::tuple hooks_tuple(const std::vector<Subscription> &hooks) {
+        // Snapshot first: allocating the tuple may run a finalizer that edits hooks.
+        std::vector<py::object> snapshot;
+        snapshot.reserve(hooks.size());
+        for (const auto &s : hooks) snapshot.push_back(s.hook);
+        py::tuple out(snapshot.size());
+        for (size_t i = 0; i < snapshot.size(); ++i) out[i] = snapshot[i];
         return out;
     }
-    py::tuple write_hooks() const {
-        py::tuple out(writes_.size());
-        for (size_t i = 0; i < writes_.size(); ++i) out[i] = writes_[i].hook;
-        return out;
-    }
+    py::tuple read_hooks() const { return hooks_tuple(reads_); }
+    py::tuple write_hooks() const { return hooks_tuple(writes_); }
     void after_read(uint64_t a, uint64_t v, size_t) override { dispatch(reads_, false, a, v); }
     void after_write(uint64_t a, uint64_t v, size_t) override { dispatch(writes_, true, a, v); }
 };
