@@ -215,14 +215,29 @@ def load_database(path: str | Path) -> RegisterDatabase:
 def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
     """Deduplicate an elaborated tree without visiting array elements.
 
-    Compiler-normalized global type names include lexical parameters and dynamic
-    property overrides. Cache by that identity before walking children; a
-    structural key also merges equivalent independent definitions.
+    Compiler-normalized global type names include lexical parameters and (by
+    default) dynamic property overrides, but not placement: a field's bit
+    position and reset belong to its instance, and the compiler lays out other
+    types' contents using the enclosing addrmap's bit order, addressing mode
+    and alignment. Containers and registers are cached by name and that context
+    before walking children. Memories and fields use the structural key, which
+    also merges equivalent independent definitions.
     """
-    from systemrdl.node import AddressableNode, FieldNode, MemNode, RegNode, RootNode
+    from systemrdl.node import (
+        AddressableNode,
+        AddrmapNode,
+        FieldNode,
+        MemNode,
+        RegfileNode,
+        RegNode,
+        RootNode,
+    )
     from systemrdl.source_ref import FileSourceRef
 
     top = root.top if isinstance(root, RootNode) else root
+    # RDLCompiler(extended_dpa_type_names=False) omits dynamic property
+    # assignments from type names, which then no longer identify layouts.
+    names_identify_types = top.env.use_extended_type_name_gen
     types: list[tuple] = []
     edges: list[tuple] = []
     dims: list[int] = []
@@ -230,7 +245,7 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
     string_ids: dict[str, int] = {}
     metadata: list[dict] = []
     structural: dict[tuple, int] = {}
-    shared: dict[tuple | str, int] = {}
+    shared: dict[tuple, int] = {}
     source_paths: set[str] = set()
 
     def intern(text: str) -> int:
@@ -239,12 +254,14 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
             strings.append(text)
         return string_ids[text]
 
-    def visit(node: Node) -> int:
+    def visit(node: Node, placement: tuple) -> int:
         refs = (node.inst.inst_src_ref, node.inst.def_src_ref, *node.inst.property_src_ref.values())
         for ref in refs:
             if isinstance(ref, FileSourceRef) and ref.path:
                 source_paths.add(ref.path)
-        identity = node.get_global_type_name()
+        by_name = not isinstance(node, (FieldNode, MemNode))
+        name = node.get_global_type_name() if by_name and names_identify_types else None
+        identity = None if name is None else (name, placement)
         if identity is not None:
             cached = shared.get(identity)
             if cached is not None:
@@ -290,18 +307,31 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
             raise TypeError(f"Unsupported database node: {type(node).__name__}")
         meta_key = json.dumps(extra, sort_keys=True, separators=(",", ":"))
         attributes = kind, size, width, lsb, accesswidth, access, on_read, on_write
-        # Hit normalized compiler types before property/size inspection. Besides
+        # Normalized types hit above, before property/size inspection. Besides
         # avoiding duplicate work, this avoids allocating temporary Node overlays
         # for every copied container's size on very large elaborated trees.
         # Imported trees without type identities still use structural dedup.
-        shared_key = identity if identity is not None else (id(node.inst.children), attributes, meta_key)
-        if shared_key in shared:
-            return shared[shared_key]
+        # Memories and fields are visited once per parent layout: key only.
+        shared_key = None
+        if by_name:
+            shared_key = identity if identity is not None else (id(node.inst.children), attributes, meta_key)
+            if shared_key in shared:
+                return shared[shared_key]
+        # Mirror the compiler's placement stacks for the children: addrmaps set
+        # all three, and a regfile may override the inherited alignment.
+        if isinstance(node, AddrmapNode):
+            placement = (
+                node.get_property("msb0"),
+                node.get_property("addressing"),
+                node.get_property("alignment"),
+            )
+        elif isinstance(node, RegfileNode) and node.get_property("alignment") is not None:
+            placement = (*placement[:2], node.get_property("alignment"))
         child_specs = []
         for child in node.children(unroll=False):
             if not isinstance(child, (AddressableNode, FieldNode)):
                 continue  # Signals have no software address or access API.
-            child_type = visit(child)
+            child_type = visit(child, placement)
             is_addressable = isinstance(child, AddressableNode)
             dimensions = tuple(child.array_dimensions or ()) if is_addressable else ()
             child_specs.append(
@@ -323,10 +353,12 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
                 dims.extend(dimensions)
             types.append((*attributes, first, len(child_specs)))
             metadata.append(extra)
-        shared[shared_key] = structural[key]
+        if shared_key is not None:
+            shared[shared_key] = structural[key]
         return structural[key]
 
-    root_type = visit(top)
+    # Unknown context outside the visited subtree: consistent, never a false hit.
+    root_type = visit(top, (None, None, None))
     sources = {}
     for filename in sorted(source_paths):
         path = Path(filename).resolve()
