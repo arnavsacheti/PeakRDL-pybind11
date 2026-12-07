@@ -55,7 +55,7 @@ Issues = "https://github.com/arnavsacheti/PeakRDL-pybind11/issues"
 pybind11 = "peakrdl_pybind11.__peakrdl__:Exporter"
 
 [tool.setuptools.package-data]
-peakrdl_pybind11 = ["templates/*.jinja", "templates/**/*.jinja", "templates/*.h", "_native/*.hpp", "_native/*.cpp"]
+peakrdl_pybind11 = ["templates/*.jinja", "templates/**/*.jinja", "templates/*.h", "_native/*.hpp", "_native/*.cpp", "*.rdl"]
 
 # --------------------- PYTEST ---------------------
 [tool.pytest.ini_options]

@@ -83,9 +83,10 @@ class Exporter(ExporterSubcommandPlugin):
         "master backends (Mock, OpenOCD, SSH, or custom)."
     )
 
-    # peakrdl-cli inspects this and pre-registers each UDP definition with
-    # the compiler before parsing the user's RDL, so users do not need to
-    # declare `property is_flag {...};` etc. themselves.
+    # peakrdl-cli registers each definition as a *soft* UDP, which is only
+    # usable once the RDL declares it. Users pass the shipped
+    # ``pybind11_udps.rdl`` (see ``peakrdl_pybind11.UDP_RDL_PATH``) ahead of
+    # their own sources. ``Pybind11Exporter.register_udps()`` registers hard.
     udp_definitions = _build_udp_definitions()
 
     # Native PeakRDL configuration, loaded from the ``[pybind11]`` table in
