@@ -227,6 +227,45 @@ def test_special_write_neutral_masks_and_destructive_read_safety(tmp_path: Path)
         soc.destructive.peek()
 
 
+def test_modify_reads_only_when_safe_and_something_is_carried_over(tmp_path: Path) -> None:
+    root = compile_rdl(
+        tmp_path,
+        """
+        addrmap top {
+            reg {
+                field { sw=r; hw=w; onread=rclr; } status[7:0];
+                field { sw=rw; hw=w; onwrite=woclr; } flag[8:8];
+            } irq;
+            reg { field { sw=w; hw=r; } cmd[7:0]; } wo;
+            reg { field { sw=rw; hw=r; } v[31:0]; } full;
+            reg {
+                field { sw=rw; hw=w; onwrite=woclr; } a[0:0];
+                field { sw=rw; hw=w; onwrite=woclr; } b[1:1];
+            } flags;
+        };
+    """,
+    )
+    master = RecordingMaster()
+    soc = create(build_database(root), master=master)
+    for address in (0, 4, 8, 12):
+        master.memory[address] = 0x80000003
+
+    # Only read-only and undescribed bits are left over, and reading would
+    # clear ``status``: write without reading instead of refusing.
+    soc.irq.flag.write(1)
+    # A register software cannot read is never read.
+    soc.wo.cmd.write(0x17)
+    # Every bit is named: nothing to carry over, so no read.
+    soc.full.v.write(5)
+    assert master.reads == []
+    assert master.writes == [(0, 0x100, 4), (4, 0x17, 4), (8, 5, 4)]
+
+    # Undescribed bit 31 is carried over; the other pending flag is left alone.
+    soc.flags.a.write(1)
+    assert master.reads == [(12, 4)]
+    assert master.writes[-1] == (12, 0x80000001, 4)
+
+
 def test_bulk_snapshot_matches_individual_reads(tmp_path: Path) -> None:
     root = compile_rdl(
         tmp_path, REG + "regfile rf_t { r_t regs[3]; };addrmap top { rf_t blk[2][3] @ 0x100 += 0x20; };"

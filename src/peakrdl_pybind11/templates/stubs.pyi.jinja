@@ -235,7 +235,12 @@ class RegisterBase:
         ...
 
     def modify(self, value: int, mask: int) -> None:
-        """Read-modify-write operation with mask"""
+        """Read-modify-write operation with mask.
+
+        Bits in ``mask`` take ``value``; untouched fields with an ``onwrite``
+        side effect get their no-op value; every other bit is written back
+        as read.
+        """
         ...
 
     def __enter__(self) -> RegisterBase:

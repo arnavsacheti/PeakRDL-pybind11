@@ -21,6 +21,7 @@ from systemrdl.node import (
     SignalNode,
 )
 
+from ._rmw import side_effect_masks
 from .output_config import OutputConfig, OutputProfile
 
 # Words that cannot be used as identifiers in either Python or C++.
@@ -135,6 +136,10 @@ _RESERVED_WORDS: frozenset[str] = frozenset(
         "FieldBase",
         "NodeBase",
         "MemoryBase",
+        # Overridden inside generated register classes; a same-named field
+        # member would be a redeclaration rather than a harmless shadow.
+        "rmw_side_effect_mask",
+        "rmw_neutral_ones",
     }
 )
 
@@ -405,6 +410,7 @@ class Pybind11Exporter:
         # ``id(field)`` would miss every template-side lookup.
         self._field_encodes_by_path: dict[str, list[tuple[str, int]]] = {}
         self.env.filters["field_encode_members"] = self._field_encode_members_for_node
+        self.env.filters["rmw_masks"] = self._rmw_masks_for_node
         self.soc_name: str | None = None
         self.soc_version: str = "0.1.0"
         self.top_node: AddrmapNode | None = None
@@ -1304,6 +1310,26 @@ class Pybind11Exporter:
         keying on ``id(node)`` would always miss the template-side lookups.
         """
         return self._field_encodes_by_path.get(node.get_path(), [])
+
+    @staticmethod
+    def _rmw_masks_for_node(reg: RegNode) -> tuple[int, int]:
+        """Jinja filter: ``(side_effect_mask, neutral_ones)`` for a register type.
+
+        These are the masks the generated ``RegisterBase::modify`` needs to
+        apply the read-modify-write rule in :mod:`peakrdl_pybind11._rmw`.
+        Native register values are ``uint64_t``, so the masks are clamped to
+        64 bits to keep the emitted literals valid.
+        """
+        side_effect, neutral_ones = side_effect_masks(
+            (
+                field.low,
+                field.width,
+                effect.name if (effect := field.get_property("onwrite")) is not None else None,
+            )
+            for field in reg.fields()
+            if field.is_sw_writable
+        )
+        return side_effect & 0xFFFF_FFFF_FFFF_FFFF, neutral_ones & 0xFFFF_FFFF_FFFF_FFFF
 
     @staticmethod
     def _get_string_property(node: Node, name: str) -> str | None:

@@ -11,6 +11,7 @@ from typing import cast, overload
 
 import numpy as np
 
+from .._rmw import NEUTRAL_ONE, NO_NEUTRAL, rmw_payload
 from ..masters.base import AccessOp, MasterBase
 from ..runtime.errors import AccessError, NotSupportedError, SideEffectError
 from ..runtime.side_effects import check_read_allowed
@@ -41,6 +42,7 @@ class _Type:
         self.fields: dict[str, _Type] = {}
         self.field_meta: dict[str, dict] = {}
         self.normal_mask = self.write_only_mask = self.zero_neutral = self.unneutral = 0
+        self.side_effect_mask = 0
         if self.kind == REGISTER:
             for name, edge in self._index_children(context).items():
                 field = context.type(int(edge["type"]))
@@ -61,9 +63,11 @@ class _Type:
                     self.normal_mask |= mask
                     if not field.access & READ:
                         self.write_only_mask |= mask
-                elif field.on_write in ("wzs", "wzc", "wzt"):
+                    continue
+                self.side_effect_mask |= mask  # Never written back as read.
+                if field.on_write in NEUTRAL_ONE:
                     self.zero_neutral |= mask  # Write ones to leave these fields alone.
-                elif field.on_write in ("wclr", "wset", "wuser"):
+                elif field.on_write in NO_NEUTRAL:
                     self.unneutral |= mask
 
     def _index_children(self, context: _Context) -> dict[str, np.void]:
@@ -666,6 +670,10 @@ class Register(Node):
 
         A w1c/w1s/w1t field receives literal action bits, not a desired final
         value. Untouched special-write fields receive their neutral value.
+        Every other bit is written back as read: untouched plain fields,
+        read-only fields and bits no field describes (the rule the native
+        backend shares; see ``peakrdl_pybind11._rmw``). The read is skipped
+        when there is nothing to carry over.
         Implicit reads of destructive registers and unpreservable write-only
         fields are rejected before touching the bus; use write() explicitly.
         """
@@ -702,14 +710,19 @@ class Register(Node):
         if preserve & descriptor.write_only_mask:
             raise AccessError(self.path, "w", "Cannot preserve untouched write-only fields; use write()")
         master = self._context.require_master()
-        baseline = 0
-        if preserve:
+        side_effects = descriptor.side_effect_mask
+        current = 0
+        if self._mask & ~(mask | side_effects):  # Something to carry over as read.
             if descriptor.on_read:
-                raise SideEffectError(
-                    self.path, "Implicit read-modify-write would trigger a read side effect"
-                )
-            baseline = master.read(self.address, self._width_bytes) & preserve
-        payload = baseline | (descriptor.zero_neutral & ~mask) | (value & mask)
+                # A destructive read is only worth refusing for fields software
+                # owns; read-only and undescribed bits are then written as zero.
+                if preserve:
+                    raise SideEffectError(
+                        self.path, "Implicit read-modify-write would trigger a read side effect"
+                    )
+            elif self.is_readable:
+                current = master.read(self.address, self._width_bytes)
+        payload = rmw_payload(current, value, mask, side_effects, descriptor.zero_neutral) & self._mask
         master.write(self.address, payload, self._width_bytes)
 
     def write_fields(self, **fields: int) -> None:
