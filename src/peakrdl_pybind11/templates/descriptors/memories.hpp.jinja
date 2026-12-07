@@ -9,7 +9,7 @@ public:
               "{{ mem.inst_name | safe_id }}", base_offset,
               0x{{ "%x" | format(mem.address_offset) }},
               {{ mem.get_property('mementries') }}, {{ entry_reg.size }},
-              "{{ entry_reg.inst_name | safe_id }}", 0x{{ "%x" | format(entry_reg.address_offset) }},
+              "{{ entry_reg.inst_name | safe_id }}", 0x{{ "%x" | format(entry_reg.raw_address_offset) }},
               {{ entry_reg | register_index }}) {}
 };
 
