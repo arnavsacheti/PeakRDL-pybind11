@@ -233,13 +233,6 @@ def run(
             for i, field in enumerate(group.fields)
             if field.on_read in ("rclr", "rset") and field.access & READ
         }
-        write_proven = {
-            i: np.zeros(len(indices), dtype=bool)
-            for i, field in enumerate(group.fields)
-            if field.on_write in ("woclr", "wzc", "wclr", "woset", "wzs", "wset")
-            and field.access & READ
-            and field.access & WRITE
-        }
 
         def prove_reads(before: np.ndarray) -> None:
             for i, proven in read_proven.items():
@@ -297,12 +290,19 @@ def run(
             reserved | declared,
             reserved | (declared & (full_mask // 3)),
         )
+        # A write proves a field's policy only if the reference predicts every
+        # field bit changes; otherwise a transport ignoring it could match.
+        write_proven = {
+            i: np.zeros(len(indices), dtype=bool)
+            for i, field in enumerate(group.fields)
+            if field.access & READ and field.access & WRITE
+        }
         for phase, payload in enumerate(patterns):
+            reference = _expected_write(group, expected, payload, phase)
+            flipped = expected ^ reference
             for i, proven in write_proven.items():
                 field = group.fields[i]
-                target = (1 << field.width) - 1 if field.on_write in ("woclr", "wzc", "wclr") else 0
-                proven |= _slice(expected, field) == target
-            reference = _expected_write(group, expected, payload, phase)
+                proven |= _slice(flipped, field) == (1 << field.width) - 1
             try:
                 adapter.write_many(indices, payload)
                 observed = adapter.read_many(indices)
@@ -322,7 +322,7 @@ def run(
                 expected = _after_read(group, expected)
         for proven_set, reason in (
             (read_proven, "read-side-effect precondition not sensitized for every field bit"),
-            (write_proven, "write-side-effect precondition not sensitized for every field bit"),
+            (write_proven, "write precondition not sensitized: no write changed every field bit"),
         ):
             for i, proven in proven_set.items():
                 check = result.access[i]

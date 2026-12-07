@@ -3,8 +3,11 @@ Comprehensive integration test for memory types
 This test generates code, attempts to build it, and verify the Python list-like interface works
 """
 
+import importlib
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 
 import pytest
@@ -195,3 +198,62 @@ class TestMemoryIntegration:
         os.write(fd, content.encode('utf-8'))
         os.close(fd)
         return path
+
+
+ARRAYED_ENTRY_RDL = """
+addrmap arrayed_entry_soc {
+    reg entry_t { field { sw = rw; hw = rw; } data[31:0] = 0; };
+    entry_t ctrl @ 0x0;
+    external mem {
+        mementries = 8;
+        memwidth = 32;
+        entry_t regs[2];
+    } ram @ 0x100;
+};
+"""
+
+
+@pytest.mark.integration
+def test_scalar_memory_with_arrayed_entry_register_maps_every_word(tmp_path):
+    """A memory's arrayed register declaration types its words; it is no attribute."""
+    if shutil.which("cmake") is None:
+        pytest.skip("cmake is unavailable")
+    pybind11 = pytest.importorskip("pybind11")
+    source = tmp_path / "arrayed_entry.rdl"
+    source.write_text(ARRAYED_ENTRY_RDL)
+    rdl = RDLCompiler()
+    rdl.compile_file(str(source))
+    output = tmp_path / "out"
+    Pybind11Exporter().export(rdl.elaborate().top, str(output), soc_name="arrayed_entry_soc")
+    prefixes = (pybind11.get_cmake_dir(), os.environ.get("CMAKE_PREFIX_PATH"))
+    env = {**os.environ, "CMAKE_PREFIX_PATH": os.pathsep.join(p for p in prefixes if p)}
+    for command in (
+        ["cmake", "-S", str(output), "-B", str(output / "build"), f"-DPython_EXECUTABLE={sys.executable}"],
+        ["cmake", "--build", str(output / "build"), "--config", "Release"],
+    ):
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=600)
+        assert result.returncode == 0, result.stdout + result.stderr
+    extension = next(
+        path
+        for path in (output / "build").rglob("_arrayed_entry_soc_native*")
+        if path.suffix in (".so", ".pyd")
+    )
+    shutil.copy2(extension, output / "arrayed_entry_soc" / extension.name)
+    sys.path.insert(0, str(output))
+    try:
+        module = importlib.import_module("arrayed_entry_soc")
+    finally:
+        sys.path.remove(str(output))
+
+    soc = module.create()
+    store = {}
+    soc.attach_master(
+        module.CallbackMaster(
+            lambda address, width: store.get(address, 0),
+            lambda address, value, width: store.__setitem__(address, value),
+        )
+    )
+    assert [entry.offset for entry in soc.ram] == [0x100 + 4 * i for i in range(8)]
+    soc.ram[3].write(0x55)
+    assert store == {0x10C: 0x55}
+    assert int(soc.ram[3].read()) == 0x55

@@ -150,6 +150,30 @@ def test_multi_die_windows_compose_local_routers_and_keep_batching() -> None:
     assert 0x10FE not in left.memory
 
 
+@pytest.mark.parametrize("layout", ["two-windows", "direct-and-window", "die-routers"])
+def test_routes_sharing_one_transport_keep_its_operation_order(layout: str) -> None:
+    transport = BatchMaster()
+    router = Router()
+    if layout == "two-windows":
+        router.attach_window(transport, base=0, size=8)
+        router.attach_window(transport, base=8, size=8)
+    elif layout == "direct-and-window":
+        router.attach_master(transport, where=(0, 8))
+        router.attach_window(transport, base=8, size=8)
+    else:
+        router.attach_window(Router(transport), base=0, size=8)
+        router.attach_window(Router(transport), base=8, size=8)
+    # System addresses 0 and 8 are both the transport's local address 0.
+    router.write_many([AccessOp(0, 1), AccessOp(8, 2), AccessOp(0, 3)])
+    assert transport.memory == {0: 3}
+    assert [[op.value for op in batch] for batch in transport.write_batches] == [[1, 2, 3]]
+    assert router.read_many([AccessOp(4), AccessOp(8), AccessOp(0)]) == [0, 3, 3]
+    assert [[op.address for op in batch] for batch in transport.read_batches] == [[4, 0, 0]]
+    with pytest.raises(RoutingError, match="outside address window"):
+        router.write_many([AccessOp(0, 5), AccessOp(14, 6)])
+    assert transport.memory == {0: 3}
+
+
 def test_window_validates_entire_batch_before_io() -> None:
     master = BatchMaster()
     window = AddressWindow(master, base=0x1000, size=8)

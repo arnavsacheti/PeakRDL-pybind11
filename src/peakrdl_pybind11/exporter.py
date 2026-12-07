@@ -1199,8 +1199,9 @@ class Pybind11Exporter:
             # produce a single ``ArrayBase<entry_t>`` subclass; N-dim
             # arrays produce ``N`` nested ``ArrayBase<...>`` subclasses,
             # one per axis. The per-axis ``strides`` list is the load-
-            # bearing piece — see ``ArrayInfo`` for the formula.
-            if node.is_array:
+            # bearing piece — see ``ArrayInfo`` for the formula. A memory's
+            # registers only type its entries; they are never attributes.
+            if node.is_array and not isinstance(node.parent, MemNode):
                 dims = list(node.array_dimensions or [])
                 # Use ``raw_address_offset`` because ``address_offset`` raises
                 # on arrayed nodes (it needs ``current_idx`` to derive a

@@ -217,9 +217,10 @@ For multi-die systems, compose local routers through translated address windows:
 Address-range dispatch uses a lazily compiled interval index, O(log R) per
 access for R resolved regions, retaining most-specific/first-attached precedence.
 Globs and predicates are resolved once when attached. Batched reads and writes
-issue one batch per selected master and reads are returned in input order.
-Ordering is preserved within a master; use separate calls for ordering barriers
-between independent masters.
+resolve windows and nested routers to the master that finally serves each
+access, issue one batch per master and return reads in input order. Ordering is
+preserved per master, even when several windows or routes reach it; use separate
+calls for ordering barriers between independent masters.
 
 OpenOCD batches use one Tcl RPC, coalescing adjacent equal-width aligned accesses
 into ``read_memory``/``write_memory`` bursts without sorting or deduplication.

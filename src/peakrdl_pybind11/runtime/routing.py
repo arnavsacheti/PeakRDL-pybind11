@@ -416,11 +416,13 @@ class Router:
         self._lookup(address).master.write(address, value, width)
 
     def read_many(self, ops: Sequence[AccessOp]) -> list[int]:
-        """Batch once per master and return results in the original input order.
+        """Batch once per transport and return results in the original input order.
 
-        Ordering within each master is preserved; operations across independent
-        masters may be reordered. Use separate calls for cross-master barriers.
-        All addresses are resolved before issuing any I/O.
+        Address windows and nested routers are resolved to the transport that
+        finally serves each access, so routes sharing one master keep that
+        master's input order. Operations across independent transports may be
+        reordered; use separate calls for cross-master barriers. All addresses,
+        including window bounds, are resolved before issuing any I/O.
         """
         result = [0] * len(ops)
         for master, selected, indices in self._batches(ops, with_indices=True):
@@ -430,7 +432,7 @@ class Router:
         return result
 
     def write_many(self, ops: Sequence[AccessOp]) -> None:
-        """Batch writes per master, retaining each master's input ordering."""
+        """Batch writes per final transport, retaining each transport's input ordering."""
         for master, selected, _ in self._batches(ops):
             _write_many(master, selected)
 
@@ -439,12 +441,12 @@ class Router:
     ) -> Iterable[tuple[MasterLike, list[AccessOp], list[int]]]:
         groups: dict[int, tuple[MasterLike, list[AccessOp], list[int]]] = {}
         for index, op in enumerate(ops):
-            master = self._lookup(op.address).master
+            master, local = self._resolve(op)
             key = id(master)
             group = groups.get(key)
             if group is None:
                 group = groups[key] = (master, [], [])
-            group[1].append(op)
+            group[1].append(local)
             if with_indices:
                 group[2].append(index)
         return groups.values()
@@ -513,6 +515,22 @@ class Router:
         if best is None:
             raise RoutingError(addr)
         return best
+
+    def _resolve(self, op: AccessOp) -> tuple[MasterLike, AccessOp]:
+        """The transport serving ``op`` and the operation in its local addresses.
+
+        Only this module's own translators are looked through; subclasses and
+        other wrappers are transports whose batching they control themselves.
+        """
+        master = self._lookup(op.address).master
+        while True:
+            if type(master) is AddressWindow:
+                op = AccessOp(master._address(op.address, op.width), op.value, op.width)
+                master = master.master
+            elif type(master) is Router:
+                master = master._lookup(op.address).master
+            else:
+                return master, op
 
 
 # ----------------------------------------------------------------------

@@ -87,9 +87,11 @@ are inferred. Write-once and special-write probes can be irreversible. Use
 ``signoff_skip`` for control registers unsafe to probe. User-defined effects
 and singlepulse timing have no generic oracle; unsafe collateral probes are
 withheld. Unobservable write-only fields, missing/nonconstant resets, and
-special policies whose initial state cannot sensitize every bit are reported
-**unchecked**, never silently passed. Hardware transport latency is not
-verified by simulator/CI measurements.
+fields for which no write probe is predicted to change every bit (special
+policies whose initial state cannot sensitize them, or a write-once field
+whose only effective write changes nothing) are reported **unchecked**, never
+silently passed. Hardware transport latency is not verified by simulator/CI
+measurements.
 
 Evidence and coverage
 ---------------------
