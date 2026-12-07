@@ -59,7 +59,8 @@ size/import flat as instance count grows), not on these absolute values.
      - 0.47 MB ``.so``, ~4 s build, ~50 MB RSS, ``create()`` < 1 ms
      - 1.5 KB database
    * - 1,048,576 registers (arrayed or replicated)
-     - same ``.so`` as above (classes are emitted once); gated in CI
+     - ``.so`` does not grow with instance count (0.47 MB arrayed, 1.3 MB
+       replicated at 16,384; 1M arrayed is built and gated in CI)
      - import ~0.06 s, ``create()`` ~15 µs, ~45 MB RSS
    * - 1,048,576 registers, flat (every block separate)
      - not practical (generated source grows with instance count)
