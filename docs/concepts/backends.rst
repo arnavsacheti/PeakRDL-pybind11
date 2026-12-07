@@ -27,8 +27,8 @@ Choosing a backend
      - No: registers, fields, memory windows, ``walk``/``find``,
        ``read_many``/``write_many``, NumPy snapshots
    * - Per-access overhead
-     - ~1 µs through the C++ descriptor classes
-     - ~0.9 µs read / ~0.4 µs write through cached proxies
+     - ~0.9 µs read / ~0.55 µs write through the C++ descriptor classes
+     - ~0.75-0.95 µs read / ~0.25-0.4 µs write through cached proxies
    * - Best for
      - Day-to-day driving of one IP or a mid-size SoC from a REPL
      - Very large chips (100k to 1M+ register instances), CI signoff runs,
@@ -38,9 +38,10 @@ Measured scaling
 ----------------
 
 Numbers from ``benchmarks/scaling.py`` on an Apple M-series machine (4 fields
-per register, 64 registers per block); committed baselines live in
-``benchmarks/baselines/``. CI gates on same-run ratios (latency and
-size/import flat as instance count grows), not on these absolute values.
+per register, 64 registers per block), re-measured on v0.9.0; the committed
+baselines live in ``benchmarks/baselines/``. CI gates on same-run ratios
+(latency, ``.so`` size and import time flat as instance count grows), not on
+these absolute values.
 
 .. list-table::
    :header-rows: 1
@@ -50,28 +51,32 @@ size/import flat as instance count grows), not on these absolute values.
      - Native
      - Data
    * - 1,024 registers in 16 identical blocks
-     - 1.0 MB ``.so``, ~7 s build
-     - 1.6 KB database
+     - 1.0 MB ``.so``, ~6.6 s build, ~0.8 GB compiler RSS
+     - 1.8 KB database
    * - Same, before per-type class sharing (v0.8.x)
      - 52 MB ``.so``, 100-245 s build, ~3.7 GB compiler RSS
      - n/a
    * - 16,384 registers, one array of 256 blocks
-     - 0.47 MB ``.so``, ~4 s build, ~50 MB RSS, ``create()`` < 1 ms
-     - 1.5 KB database
-   * - 1,048,576 registers (arrayed or replicated)
-     - ``.so`` does not grow with instance count (0.47 MB arrayed, 1.3 MB
-       replicated at 16,384; 1M arrayed is built and gated in CI)
-     - import ~0.06 s, ``create()`` ~15 µs, ~45 MB RSS
-   * - 1,048,576 registers, flat (every block separate)
-     - not practical (generated source grows with instance count)
-     - 106 KB database, ~16 s export
+     - 0.47 MB ``.so``, ~3.7 s build, ``create()`` < 1 ms
+     - 1.7 KB database
+   * - 1,048,576 registers, one array
+     - 0.47 MB ``.so``, ~4 s build, ``create()`` ~35 ms, ~350 MB RSS
+     - 1.7 KB database, import ~0.1 s, ``create()`` ~15 µs, ~52 MB RSS
+   * - 1,048,576 registers, 16 block types replicated
+     - 1.3 MB ``.so``, ~9.4 s build, ``create()`` ~35 ms, ~350 MB RSS
+     - 1.8 KB database, import ~0.1 s, ``create()`` ~15 µs, ~52 MB RSS
+   * - 1,048,576 registers, flat (every block a separate instance)
+     - not practical: generated source grows with instance count (8 MB at
+       1,024 registers, 134 MB at 16,384)
+     - 107 KB database, ~7 s export, import ~0.1 s, ~56 MB RSS
    * - Per-access read / write
-     - ~0.9 / ~0.6 µs
-     - ~0.9 / ~0.4 µs
+     - ~0.85-0.92 / ~0.54-0.57 µs
+     - ~0.73-0.96 / ~0.24-0.42 µs (slowest for arrayed paths)
 
 SystemRDL's own elaboration dominates the one-time export of a 1M flat
-register map (roughly 7 GB of RAM and 30 s before export starts); loading the
-exported database afterwards does not need the RDL compiler.
+register map: about 35 s and 7.3 GB peak RAM before export starts, measured on
+this machine. Loading the exported database afterwards does not need the RDL
+compiler.
 
 How ``auto`` decides
 --------------------

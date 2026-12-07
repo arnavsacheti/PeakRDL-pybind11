@@ -40,7 +40,7 @@ For non-clearing inspection of registers with read-side effects, use `peek()`. S
 
 ## Features
 
-- **Two backends, chosen for you** — `native` (generated C++ module, typed stubs, richest runtime) and `data` (build-free `registers.npz` database, flat cost from 1k to 1M registers: ~45 MB RSS, ~0.06 s import, ~0.9 µs/access). `--backend auto` (default) picks by design size. See [choosing a backend](docs/concepts/backends.rst).
+- **Two backends, chosen for you** — `native` (generated C++ module, typed stubs, richest runtime) and `data` (build-free `registers.npz` database, flat cost from 1k to 1M registers: ~52 MB RSS, ~0.1 s import, ~0.9 µs read / ~0.4 µs write). `--backend auto` (default) picks by design size. See [choosing a backend](docs/concepts/backends.rst).
 - **Derived signoff suites** — reset-value and access-policy checks generated from the RDL, power/security-domain and skip annotations, hardware-safe ordering, and JSON/JUnit evidence that accounts for every register and field exactly once. See [signoff](docs/concepts/signoff.rst).
 - **Hierarchy & discovery** — typed tree mirroring RDL. Navigate by attribute, by index, or by path string. `soc.find(0x4000_1004)`, `soc.walk(kind=Reg)`, `soc.find_by_name("control", glob=True)`.
 - **Atomic multi-field updates** — `modify(**fields)` is the canonical RMW; kwargs map to fields by name and are type-checked against generated `.pyi` stubs.
