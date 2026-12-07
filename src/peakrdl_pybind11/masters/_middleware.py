@@ -123,9 +123,10 @@ class PythonCachingLayer(AttachMixin, MasterBase):
         from ..runtime.errors import NotSupportedError
 
         address = cache_address(register)
+        expiry = self._clock() + seconds  # the clock may re-attach: check policy after it
         if address in self._blocked:
             raise NotSupportedError(f"cannot cache destructive or volatile register at {address}")
-        self._entries[address] = (self._clock() + seconds, 0, None)
+        self._entries[address] = (expiry, 0, None)
 
     def invalidate_cache(self, register: Any = None) -> None:
         if register is None:
@@ -150,7 +151,7 @@ class PythonCachingLayer(AttachMixin, MasterBase):
         if value is not None and cached_width == width:
             return value
         fresh = self.inner.read(address, width)
-        if self._entries.get(address) == entry:
+        if self._entries.get(address) is entry:  # only the window state this read started from
             self._entries[address] = (expiry, width, fresh)
         return fresh
 

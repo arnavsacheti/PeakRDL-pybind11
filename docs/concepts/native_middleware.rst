@@ -86,7 +86,10 @@ callback, path resolver or Python observer dispatch is performed. Native metadat
 attachment supplies paths for both backends. Optional ``path_resolver=`` and
 ``clock=`` callbacks are useful for custom routing and deterministic tests.
 ``NativeCachingLayer(..., clock=...)`` also supports a deterministic clock; using
-one deliberately adds a Python call when a live cache window is checked.
+one deliberately adds a Python call when a live cache window is checked. The clock
+and inner transports may re-enter either cache layer (``invalidate_cache``,
+``cache_for``, ``attach_soc``): a read re-checks its window afterwards and fills
+only the window it started from, and ``cache_for`` applies policy after the clock.
 
 Architecture and compatibility
 ------------------------------
