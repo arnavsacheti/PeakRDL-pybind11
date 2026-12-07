@@ -136,11 +136,15 @@ class PythonCachingLayer(AttachMixin, MasterBase):
     def read(self, address: int, width: int, *, raw: bool = False) -> int:
         if raw:
             return self.inner.read(address, width)
+        if address not in self._entries:
+            return self.inner.read(address, width)
+        # The clock may invalidate or re-attach the cache: read the entry after it.
+        now = self._clock()
         entry = self._entries.get(address)
         if entry is None:
             return self.inner.read(address, width)
         expiry, cached_width, value = entry
-        if self._clock() >= expiry:
+        if now >= expiry:
             del self._entries[address]
             return self.inner.read(address, width)
         if value is not None and cached_width == width:

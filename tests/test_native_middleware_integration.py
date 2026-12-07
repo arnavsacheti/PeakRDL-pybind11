@@ -264,3 +264,16 @@ def test_routed_attachment_wraps_python_router_with_native_extension_present(chi
     assert int(soc.w1s.read(raw=True)) == 0x34
     assert first.memory == {4: 0x12}
     assert second.memory == {8: 0x34}
+
+
+def test_routed_native_sim_gets_generated_soc_metadata(chip):
+    # soc.attach_master(sim, where=...) installs a Router; the sim behind it
+    # must still learn the SoC's side effects (PR #144 review).
+    soc = chip.create()
+    soc.attach_master(NativeSimMaster(), where=(0, 16))
+    soc.clear.write(0xA5)
+    assert int(soc.clear.read(raw=True)) == 0xA5
+    assert int(soc.clear.read(raw=True)) == 0
+    soc.w1s.write(0x13)
+    soc.w1s.write(0x20)
+    assert int(soc.w1s.read(raw=True)) == 0x33

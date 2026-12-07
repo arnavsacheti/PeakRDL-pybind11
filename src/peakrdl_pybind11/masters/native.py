@@ -86,6 +86,13 @@ else:
     class NativeReplayMaster(_extension.NativeReplayMaster):
         """Native strict/loose replay of a recorder or Python event sequence."""
 
+        def __init__(self, events: Any, strict: bool = True) -> None:
+            # A native recorder's log is copied in C++; any other recorder
+            # (such as RecordingMaster) is replayed from its events list.
+            if not isinstance(events, _extension.NativeRecordingMaster):
+                events = getattr(events, "events", events)
+            super().__init__(events, strict)
+
         @classmethod
         def from_file(cls, path: str | Path, strict: bool = True) -> NativeReplayMaster:
             return cls(ReplayMaster.from_file(path, strict=strict).events, strict=strict)

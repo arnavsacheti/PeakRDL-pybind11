@@ -180,3 +180,16 @@ def test_python_transport_errors_survive_capsule(require_native):
     with pytest.raises(TimeoutError, match="transport timeout"):
         recorder.write(0, 1, 4)
     assert recorder.events == []
+
+
+def test_native_replay_accepts_a_python_recorder():
+    # NativeReplayMaster(RecordingMaster(...)) must work with or without the
+    # extension, like the Python fallback (PR #144 review).
+    recorder = RecordingMaster(MockMaster())
+    recorder.write(0, 0x5A, 4)
+    assert recorder.read(0, 4) == 0x5A
+    replay = NativeReplayMaster(recorder)
+    replay.write(0, 0x5A, 4)
+    assert replay.read(0, 4) == 0x5A
+    with pytest.raises(ReplayMismatchError):
+        replay.read(0, 4)
