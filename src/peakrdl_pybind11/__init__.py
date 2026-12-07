@@ -6,6 +6,7 @@ Export SystemRDL to PyBind11 modules for Python-based hardware testing
 from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -21,7 +22,12 @@ except PackageNotFoundError:
     __version__ = "0.0.0+unknown"
 
 
+# SystemRDL declarations of the exporter's UDPs, for ``peakrdl pybind11``
+# (the CLI registers them soft, so the RDL must declare them).
+UDP_RDL_PATH = Path(__file__).with_name("pybind11_udps.rdl")
+
 __all__ = [
+    "UDP_RDL_PATH",
     "Burst",
     "FieldInt",
     "FieldValue",

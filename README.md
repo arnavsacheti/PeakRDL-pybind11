@@ -112,6 +112,8 @@ pip install peakrdl-pybind11
 peakrdl pybind11 input.rdl -o output_dir --soc-name MySoC --top top_addrmap --gen-pyi
 ```
 
+RDL that uses the exporter's UDPs (`is_flag`, `is_enum`, `flag_disable`, `flag_names`) must also pass the shipped declarations first, e.g. `peakrdl pybind11 "$(python -c 'import peakrdl_pybind11 as p; print(p.UDP_RDL_PATH)')" input.rdl -o output_dir`.
+
 #### CLI options
 
 - `--backend auto|native|data` — default: `auto`. Uses the build-free data backend when distinct register paths exceed 5,000 (array elements are not counted: native code emits them once), including designs with memory windows. Otherwise generates native C++ bindings. The data backend supports memory index/slice I/O but not hierarchy-array slicing or the richer generated runtime. The choice depends only on the design, never on the host's `PATH`, and is printed to stderr. Explicit `native`/`data` bypass selection; the Python `Pybind11Exporter` API remains native.

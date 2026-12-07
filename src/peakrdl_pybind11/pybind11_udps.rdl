@@ -1,0 +1,22 @@
+// User-defined properties understood by the peakrdl-pybind11 exporter.
+//
+// `peakrdl pybind11` registers these as soft UDPs, so they are only usable
+// once the RDL declares them. Pass this file before your own sources:
+//
+//     peakrdl pybind11 pybind11_udps.rdl chip.rdl -o out
+//
+// Do not combine with `Pybind11Exporter.register_udps()`: that registers the
+// same names as hard UDPs and the declarations here would be rejected as
+// duplicates. Keep in sync with `_KNOWN_UDPS` in exporter.py (a test checks).
+
+// Tag a register as an IntFlag / IntEnum in the generated Python module.
+property is_flag { type = boolean; component = reg; };
+property is_enum { type = boolean; component = reg; };
+
+// Comma-separated bit indices (0 = lsb) of the field to drop from the
+// generated enum/flag.
+property flag_disable { type = string; component = field; };
+
+// Comma-separated identifiers mapped 1:1 to the bits left after
+// flag_disable; missing trailing entries fall back to "{field}_{i}".
+property flag_names { type = string; component = field; };

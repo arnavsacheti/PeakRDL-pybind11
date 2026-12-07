@@ -18,8 +18,9 @@ The exporter is a plain class. Compile your RDL with the upstream
    from peakrdl_pybind11 import Pybind11Exporter
 
    rdlc = RDLCompiler()
-   # Optional: pre-register the exporter's UDPs so users do not have to
-   # declare ``property is_flag {...}`` etc. in their RDL.
+   # Optional: pre-register the exporter's UDPs (hard) so the RDL does not
+   # have to declare ``property is_flag {...}`` etc. Do not combine with
+   # ``pybind11_udps.rdl`` (see below): the declarations would be duplicates.
    Pybind11Exporter.register_udps(rdlc)
 
    rdlc.compile_file("mychip.rdl")
@@ -31,6 +32,23 @@ The exporter is a plain class. Compile your RDL with the upstream
        soc_name="mychip",
        split_by_hierarchy=True,
    )
+
+Exporter UDPs on the command line
+---------------------------------
+
+The exporter's user-defined properties (``is_flag``, ``is_enum``,
+``flag_disable``, ``flag_names``) are registered by ``peakrdl-cli`` as *soft*
+UDPs, which the compiler only accepts once the RDL declares them. Pass the
+shipped declarations ahead of your own sources:
+
+.. code-block:: bash
+
+   peakrdl pybind11 "$(python -c 'import peakrdl_pybind11 as p; print(p.UDP_RDL_PATH)')" chip.rdl -o out
+
+or copy ``pybind11_udps.rdl`` into your project. Without it, RDL that sets
+``is_flag = true;`` fails with ``Unrecognized property 'is_flag'``. Do not
+combine the file with ``Pybind11Exporter.register_udps()``, which registers
+the same names as hard UDPs and makes the declarations duplicates.
 
 CLI options reference
 ---------------------

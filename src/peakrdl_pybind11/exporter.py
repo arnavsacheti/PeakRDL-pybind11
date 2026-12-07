@@ -345,9 +345,9 @@ def _compute_per_axis_strides(dimensions: list[int], inner_stride: int) -> list[
     return strides
 
 
-# UDPs that the exporter understands. CLI users declare these in their RDL
-# (or call ``Pybind11Exporter.register_udps(rdl_compiler)`` when invoking
-# the compiler programmatically).
+# UDPs that the exporter understands. CLI users pass the shipped
+# ``pybind11_udps.rdl`` (which must mirror this tuple) before their sources;
+# programmatic callers use ``Pybind11Exporter.register_udps(rdl_compiler)``.
 #
 # - is_flag, is_enum   (reg, bool)   : tag a register as IntFlag / IntEnum
 # - flag_disable        (field, str) : comma-separated list of bit indices
@@ -1396,7 +1396,8 @@ class Pybind11Exporter:
             Pybind11Exporter.register_udps(rdl)
             rdl.compile_file(...)
 
-        CLI users can equivalently declare the UDPs in their RDL.
+        CLI users instead pass the shipped ``pybind11_udps.rdl`` (see
+        ``peakrdl_pybind11.UDP_RDL_PATH``); do not combine it with this method.
         """
         for prop_name, component, prop_type in _KNOWN_UDPS:
             cls._register_udp(rdl_compiler, prop_name, component, prop_type)
