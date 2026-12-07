@@ -369,10 +369,16 @@ class Router:
         master = rule.master
         if isinstance(master, AddressWindow) or id(master) in self._attached:
             return
-        self._attached.add(id(master))
         attach = getattr(master, "attach_soc", None)
-        if attach is not None:
+        if attach is None:
+            return
+        self._attached.add(id(master))
+        try:
             attach(self._soc)
+        except BaseException:
+            # Not attached: a retry with the same SoC must call the hook again.
+            self._attached.discard(id(master))
+            raise
 
     @staticmethod
     def _resolve_ranges(where: Where, soc: NodeLike | None) -> tuple[_Range, ...]:

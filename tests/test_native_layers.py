@@ -334,3 +334,25 @@ def test_routed_masters_receive_soc_metadata(tmp_path, sim_cls):
     assert counter.attached == [soc]
     assert late.attached == [soc]
     assert windowed.attached == []  # window-local addresses: not the SoC's
+
+
+def test_failed_routed_attachment_is_retried(tmp_path):
+    from peakrdl_pybind11.runtime.routing import Router
+
+    class FlakyAttach(AttachCounter):
+        fail = True
+
+        def attach_soc(self, soc):
+            if self.fail:
+                self.fail = False
+                raise RuntimeError("attach failed")
+            super().attach_soc(soc)
+
+    soc = create(build_database(compile_soc(tmp_path)))
+    flaky = FlakyAttach()
+    router = Router()
+    router.attach_master(flaky, where=(0, 16))
+    with pytest.raises(RuntimeError):
+        soc.attach_master(router)
+    soc.attach_master(router)
+    assert flaky.attached == [soc]
