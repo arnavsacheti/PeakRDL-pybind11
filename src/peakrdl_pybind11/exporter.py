@@ -2,12 +2,10 @@
 Main exporter implementation for PeakRDL-pybind11
 """
 
-import keyword
 import os
 import re
 from collections import OrderedDict
 from pathlib import Path
-from typing import TypedDict
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 from systemrdl.node import (
@@ -21,334 +19,16 @@ from systemrdl.node import (
     SignalNode,
 )
 
+from ._node_model import (
+    _RESERVED_WORDS,
+    _STUB_RESERVED_NAMES,
+    NamedTypeKey,
+    Nodes,
+    _array_info,
+    _empty_nodes,
+)
 from ._rmw import side_effect_masks
 from .output_config import OutputConfig, OutputProfile
-
-# Words that cannot be used as identifiers in either Python or C++.
-#
-# We deliberately use only ``keyword.kwlist`` (hard Python keywords) and skip
-# ``keyword.softkwlist`` -- soft keywords like ``_``, ``match``, ``case``,
-# ``type`` are only reserved in specific syntactic contexts (e.g. match-case
-# patterns) and remain valid identifiers everywhere else. Mangling them
-# would, for example, turn the bare ``_`` field into ``__``, which is more
-# disruptive than helpful.
-_RESERVED_WORDS: frozenset[str] = frozenset(
-    set(keyword.kwlist)
-    | {
-        # C++ keywords / reserved identifiers that could collide with an RDL
-        # inst_name. Not exhaustive -- focused on commonly-used names.
-        "alignas",
-        "alignof",
-        "and",
-        "and_eq",
-        "asm",
-        "auto",
-        "bitand",
-        "bitor",
-        "bool",
-        "break",
-        "case",
-        "catch",
-        "char",
-        "char8_t",
-        "char16_t",
-        "char32_t",
-        "class",
-        "compl",
-        "concept",
-        "const",
-        "consteval",
-        "constexpr",
-        "constinit",
-        "const_cast",
-        "continue",
-        "co_await",
-        "co_return",
-        "co_yield",
-        "decltype",
-        "default",
-        "delete",
-        "do",
-        "double",
-        "dynamic_cast",
-        "else",
-        "enum",
-        "explicit",
-        "export",
-        "extern",
-        "false",
-        "float",
-        "for",
-        "friend",
-        "goto",
-        "if",
-        "inline",
-        "int",
-        "long",
-        "mutable",
-        "namespace",
-        "new",
-        "noexcept",
-        "not",
-        "not_eq",
-        "nullptr",
-        "operator",
-        "or",
-        "or_eq",
-        "private",
-        "protected",
-        "public",
-        "register",
-        "reinterpret_cast",
-        "requires",
-        "return",
-        "short",
-        "signed",
-        "sizeof",
-        "static",
-        "static_assert",
-        "static_cast",
-        "struct",
-        "switch",
-        "template",
-        "this",
-        "thread_local",
-        "throw",
-        "true",
-        "try",
-        "typedef",
-        "typeid",
-        "typename",
-        "union",
-        "unsigned",
-        "using",
-        "virtual",
-        "void",
-        "volatile",
-        "wchar_t",
-        "while",
-        "xor",
-        "xor_eq",
-        # Identifiers used by the generator itself; collisions would shadow
-        # generated members.
-        "Master",
-        "RegisterBase",
-        "FieldBase",
-        "NodeBase",
-        "MemoryBase",
-        # Overridden inside generated register classes; a same-named field
-        # member would be a redeclaration rather than a harmless shadow.
-        "rmw_side_effect_mask",
-        "rmw_neutral_ones",
-    }
-)
-
-# Public/imported identifiers emitted by ``stubs.pyi.jinja``. Named RDL
-# protocols share that module namespace, so their generated names must never
-# shadow these declarations.
-_STUB_RESERVED_NAMES: frozenset[str] = frozenset(
-    {
-        "AccessOp",
-        "Annotated",
-        "Callable",
-        "CallbackMaster",
-        "FieldBase",
-        "FieldInt",
-        "IntEnum",
-        "Iterator",
-        "Literal",
-        "Master",
-        "MmapMaster",
-        "MockMaster",
-        "NodeBase",
-        "Protocol",
-        "Range",
-        "RegisterBase",
-        "RegisterInt",
-        "RegisterIntEnum",
-        "RegisterIntFlag",
-        "RegisterWriteOnlyContext",
-        "Sequence",
-        "Transaction",
-        "TypedDict",
-        "Unpack",
-        "create",
-        "overload",
-    }
-)
-
-NamedTypeKey = tuple[str, int, str]
-
-
-class RegArrayInfo(TypedDict):
-    """Metadata for an arrayed RDL register (Phase 1 of Tier 3 array support).
-
-    ``node`` is the unrolled-shape entry view (``current_idx`` set to
-    index 0) so the rest of the pipeline can walk fields with absolute
-    addresses for index 0; the C++ ``ArrayBase`` constructor then
-    reconstructs each entry's absolute offset at runtime via
-    ``offset_ + i * stride``. ``dimensions`` is a list of ints (e.g.
-    ``[8]`` for ``reg foo[8]``); Phase 1 always has length 1. Phase 3
-    (#138) added ``strides`` for multi-dim support, but kept the
-    Phase 1 ``stride`` field populated with the innermost-axis stride
-    so back-compat consumers keep working.
-    """
-
-    node: RegNode
-    dimensions: list[int]
-    stride: int
-    relative_offset: int
-
-
-class ArrayInfo(TypedDict):
-    """Unified metadata for an arrayed RDL node (register or regfile).
-
-    Phase 2 (issue #138) extended the Phase 1 ``RegArrayInfo`` shape
-    with a ``kind`` discriminator. Phase 3 added per-axis ``strides``
-    (a list of ints, length == ``len(dimensions)``); the back-compat
-    ``stride`` (singular) field is preserved as the innermost-axis
-    stride for any consumer that still reads it. Templates iterate
-    ``nodes["arrays"]`` and filter by ``kind`` (``"reg"`` /
-    ``"regfile"``) when their emission differs.
-
-    ``node`` is the unrolled-shape entry view (``current_idx`` set to
-    index 0) so the pipeline can walk children at absolute addresses
-    for index 0; ``ArrayBase`` then reconstructs each entry's absolute
-    offset at runtime via ``offset_ + i * stride``. ``dimensions`` is
-    a list of ints; Phases 1+2 always had length 1, Phase 3 allows N.
-
-    For an ``N``-dim array, ``strides[-1]`` is the innermost-axis stride
-    (entry size for register arrays, regfile size for regfile arrays)
-    and each outer entry multiplies by the next-inner dimension —
-    ``strides[i] = strides[i+1] * dimensions[i+1]``. The C++ side
-    consumes this list to construct one nested ``ArrayBase`` subclass
-    per axis, with each level's ctor pre-filling its own size + stride.
-    """
-
-    kind: str
-    node: RegNode | RegfileNode | AddrmapNode
-    dimensions: list[int]
-    stride: int
-    strides: list[int]
-    relative_offset: int
-
-
-class NamedTypeInfo(TypedDict):
-    """One named SystemRDL definition reachable from the exported root.
-
-    ``node`` is a representative elaborated instance. It supplies the child
-    shape used to render the structural Python protocol. ``effective_name``
-    is the compiler-provided elaborated type name. It is an identity key for
-    this exporter, not a complete fingerprint of the component interface.
-    """
-
-    declared_name: str
-    effective_name: str
-    python_name: str
-    kind: str
-    node: RegNode | RegfileNode | AddrmapNode
-
-
-class Nodes(TypedDict):
-    addrmaps: list[AddrmapNode]
-    regfiles: list[RegfileNode]
-    regs: list[RegNode]
-    # First representative of each register/field structural interface.
-    # ``regs`` remains the complete instance-path list for runtime metadata
-    # and post-export plugins; only this list emits native classes.
-    reg_types: list[RegNode]
-    fields: list[FieldNode]
-    mems: list[MemNode]
-    flag_regs: list[RegNode]
-    enum_regs: list[RegNode]
-    # RDL ``signal`` declarations under any AddrmapNode / RegfileNode.
-    # Consumed by ``runtime.py.jinja`` to populate the per-SoC signal
-    # registry that ``runtime.signals._attach_signals`` reads at
-    # create() time. Signals have no relevant descendants for the
-    # exporter, so the collector never recurses into a SignalNode.
-    signals: list[SignalNode]
-    # Per-register flag/enum members: keyed by id(reg) -> [(name, value), ...].
-    # Populated for entries in flag_regs and enum_regs.
-    register_members: dict[int, list[tuple[str, int]]]
-    # Per-field RDL ``encode`` enums: keyed by field path -> [(name, value), ...].
-    # Populated when a FieldNode has a non-None ``encode`` property pointing
-    # at a systemrdl ``UserEnum``. Consumed by ``runtime.py.jinja`` to emit
-    # one ``IntEnum`` per encoded field (sketch §8.1). Orthogonal to the
-    # register-level ``is_flag`` / ``is_enum`` mechanism.
-    #
-    # Keyed by path string (not ``id(field)``) because systemrdl's
-    # ``RegNode.fields()`` returns fresh ``FieldNode`` wrappers every call —
-    # identity is per-iteration, but ``get_path()`` is stable.
-    field_encodes: dict[str, list[tuple[str, int]]]
-    # Unified arrayed-node list (Phase 2 of Tier 3 array support;
-    # issue #138). Each entry carries a ``kind`` (``"reg"`` /
-    # ``"regfile"``) discriminator plus the underlying entry-type node,
-    # dimensions, stride, and relative-offset. Templates iterate
-    # ``nodes["arrays"]`` and filter by ``kind`` where their emission
-    # differs (e.g. ``descriptors/arrays.hpp.jinja`` emits only
-    # ``kind == "reg"`` because regfile-array typedefs need
-    # ``<rf>_t`` to be complete and therefore live in a separate
-    # partial included after ``regfiles.hpp.jinja``).
-    #
-    # Consumed by:
-    #
-    # * ``descriptors/arrays.hpp.jinja`` — emits ``<reg>_array_t :
-    #   ArrayBase<<reg>_t>`` per ``kind == "reg"`` entry.
-    # * ``descriptors/regfile_arrays.hpp.jinja`` — emits
-    #   ``<rf>_array_t : ArrayBase<<rf>_t>`` per ``kind == "regfile"``
-    #   entry. Included **after** ``regfiles.hpp.jinja`` so
-    #   ``std::vector<<rf>_t>`` sees the complete type.
-    # * ``bindings_main.cpp.jinja`` / ``bindings.cpp.jinja`` — emit the
-    #   per-array pybind11 binding (``__len__``, int/slice ``__getitem__``,
-    #   ``__iter__``, ``shape``, ``stride``).
-    # * ``runtime.py.jinja`` — emits the ``_ARRAY_PATHS`` list and a
-    #   post-create hook that swaps the raw C++ array node for an
-    #   :class:`ArrayView` wrapper.
-    #
-    # Current scope: 1-D and multi-dim register / regfile / addrmap
-    # arrays at the SoC root or under non-arrayed parents. Field arrays
-    # use a separate ``FieldArray`` runtime wrapper (Phase 4 of issue
-    # #138) and aren't tracked here.
-    arrays: list["ArrayInfo"]
-    # Phase 1 back-compat alias. Populated as the ``kind == "reg"``
-    # subset of ``arrays``; downstream code that hasn't been migrated
-    # to the unified list can still iterate ``reg_arrays``.
-    reg_arrays: list["RegArrayInfo"]
-    # Named definitions, deduplicated by elaborated component kind and type
-    # name. Consumed by the .pyi generator to emit structural protocols for
-    # reusable RDL types such as ``channel_regs``.
-    named_types: list["NamedTypeInfo"]
-
-
-def _compute_per_axis_strides(dimensions: list[int], inner_stride: int) -> list[int]:
-    """Compute per-axis byte strides for a multi-dim arrayed node.
-
-    ``dimensions`` is row-major (outermost first; e.g. ``[4, 8]`` for
-    ``reg foo[4][8]``). ``inner_stride`` is the bytes between adjacent
-    elements in the innermost axis — this is what ``systemrdl``'s
-    ``array_stride`` reports for both 1-D and N-D arrays (verified
-    empirically: ``foo[4][8]`` with 32-bit entries has
-    ``array_stride == 4``, matching the inner-axis layout).
-
-    The result is a list of the same length as ``dimensions``: the
-    innermost entry is ``inner_stride``; each outer entry is the
-    product of the next-inner entry's stride and the next-inner
-    dimension. For ``[4, 8]`` with ``inner_stride=4`` the returned
-    list is ``[32, 4]`` — the C++ outer ``ArrayBase`` ctor sees
-    ``(count=4, stride=32)``, the inner sees ``(count=8, stride=4)``,
-    and ``ArrayBase<ArrayBase<entry_t>>`` walks both levels correctly.
-
-    A 1-D array reduces to ``[inner_stride]`` — back-compatible with
-    Phase 1 / Phase 2 templates that read the (singular) ``stride``.
-    """
-    if not dimensions:
-        return []
-    strides = [0] * len(dimensions)
-    strides[-1] = int(inner_stride)
-    for i in range(len(dimensions) - 2, -1, -1):
-        strides[i] = strides[i + 1] * dimensions[i + 1]
-    return strides
-
 
 # UDPs that the exporter understands. CLI users pass the shipped
 # ``pybind11_udps.rdl`` (which must mirror this tuple) before their sources;
@@ -1089,203 +769,106 @@ class Pybind11Exporter:
                 f.write(output)
 
     def _collect_nodes(self, node: Node, nodes: Nodes | None = None) -> Nodes:
-        """Recursively collect all nodes in the hierarchy"""
+        """Walk the elaborated tree depth-first, gathering what the templates consume."""
         if nodes is None:
             self._register_type_names.clear()
             self._register_indices.clear()
             self._register_types.clear()
-            nodes = {
-                "addrmaps": [],
-                "regfiles": [],
-                "regs": [],
-                "reg_types": [],
-                "fields": [],
-                "mems": [],
-                "flag_regs": [],
-                "enum_regs": [],
-                "signals": [],
-                "register_members": {},
-                "field_encodes": {},
-                "arrays": [],
-                "reg_arrays": [],
-                "named_types": [],
-            }
+            nodes = _empty_nodes()
 
-        if isinstance(node, AddrmapNode):
-            # Arrayed addrmap (issues #137 / #138 follow-up). Treated as
-            # the regfile-array path's twin — same ``ArrayInfo`` shape,
-            # same ``ArrayBase<entry_t>`` C++ codegen, but with
-            # ``kind="addrmap"`` so the descriptor partial routed by
-            # kind picks the right include order (after ``addrmaps.hpp``,
-            # before ``top_node.hpp``).
-            if node.is_array and node != self.top_node:
-                dims = list(node.array_dimensions or [])
-                inner_stride = node.array_stride
-                if inner_stride is None:
-                    inner_stride = int(node.size)
-                strides = _compute_per_axis_strides(dims, int(inner_stride))
-                nodes["arrays"].append(
-                    {
-                        "kind": "addrmap",
-                        "node": node,
-                        "dimensions": dims,
-                        "stride": strides[-1] if strides else int(inner_stride),
-                        "strides": strides,
-                        "relative_offset": int(node.raw_address_offset),
-                    }
-                )
-
-            nodes["addrmaps"].append(node)
-            # Descend into children even when the addrmap is arrayed.
-            # ``node.children()`` on an arrayed addrmap yields child
-            # nodes with ``current_idx=0`` unrolled, so the inner
-            # registers / regfiles get a bound index for their own
-            # ``address_offset``. Required so each child's C++ class
-            # is emitted exactly once regardless of array size.
-            for child in node.children():
-                # ``SignalNode`` children of an addrmap/regfile have no
-                # relevant descendants for us; track them flat and skip
-                # the recursive descent the other kinds use.
-                if isinstance(child, SignalNode):
-                    nodes["signals"].append(child)
-                    continue
-                self._collect_nodes(child, nodes)
-        elif isinstance(node, RegfileNode):
-            # Detect arrayed regfiles (Phase 2 of Tier 3). Phase 3 (#138)
-            # extends to multi-dim — nested ``ArrayBase<ArrayBase<...>>``
-            # is emitted via the per-axis ``strides`` list below.
-            if node.is_array:
-                dims = list(node.array_dimensions or [])
-                # ``array_stride`` is the innermost axis stride (bytes
-                # between adjacent elements when the array is unrolled
-                # in row-major order). Each outer axis multiplies by
-                # the next-inner dimension to build the full chain.
-                inner_stride = node.array_stride
-                if inner_stride is None:
-                    inner_stride = int(node.size)
-                strides = _compute_per_axis_strides(dims, int(inner_stride))
-                # ``raw_address_offset`` because ``address_offset`` raises
-                # on un-indexed array nodes; the C++ ``ArrayBase`` derives
-                # each entry's absolute offset from this base + i*stride.
-                nodes["arrays"].append(
-                    {
-                        "kind": "regfile",
-                        "node": node,
-                        "dimensions": dims,
-                        # Phase 1/2 back-compat: ``stride`` (singular)
-                        # = innermost-axis stride. For 1-D, this is the
-                        # only stride; for multi-dim, ``strides`` carries
-                        # the full chain.
-                        "stride": strides[-1] if strides else int(inner_stride),
-                        "strides": strides,
-                        "relative_offset": int(node.raw_address_offset),
-                    }
-                )
-
-            nodes["regfiles"].append(node)
-            # Descend into children even when the regfile is arrayed.
-            # ``node.children()`` on an arrayed regfile yields child
-            # nodes with ``current_idx=0`` unrolled, so the inner
-            # registers' ``address_offset`` works as on a non-arrayed
-            # regfile. Required so each child register's C++ class is
-            # emitted exactly once.
-            for child in node.children():
-                if isinstance(child, SignalNode):
-                    nodes["signals"].append(child)
-                    continue
-                self._collect_nodes(child, nodes)
+        if isinstance(node, (AddrmapNode, RegfileNode)):
+            self._collect_container(node, nodes)
         elif isinstance(node, MemNode):
-            children = list(node.children())
-            if children:
-                nodes["mems"].append(node)
-                for child in children:
-                    self._collect_nodes(child, nodes)
+            self._collect_mem(node, nodes)
         elif isinstance(node, RegNode):
-            # Detect arrayed registers (Phase 1+3 of Tier 3). 1-D arrays
-            # produce a single ``ArrayBase<entry_t>`` subclass; N-dim
-            # arrays produce ``N`` nested ``ArrayBase<...>`` subclasses,
-            # one per axis. The per-axis ``strides`` list is the load-
-            # bearing piece — see ``ArrayInfo`` for the formula. A memory's
-            # registers only type its entries; they are never attributes.
-            if node.is_array and not isinstance(node.parent, MemNode):
-                dims = list(node.array_dimensions or [])
-                # Use ``raw_address_offset`` because ``address_offset`` raises
-                # on arrayed nodes (it needs ``current_idx`` to derive a
-                # concrete entry's address). The C++ ``ArrayBase`` constructor
-                # then derives each entry's absolute address from this base.
-                # ``array_stride`` is ``Optional[int]`` in the systemrdl
-                # type stubs, but is always set on a node where
-                # ``is_array`` is True; fall back to the entry size for
-                # the (unreachable) ``None`` branch. For multi-dim,
-                # ``array_stride`` gives the innermost axis stride; the
-                # outer-axis strides multiply out from there.
-                inner_stride = node.array_stride
-                if inner_stride is None:
-                    inner_stride = int(node.size)
-                strides = _compute_per_axis_strides(dims, int(inner_stride))
-                nodes["arrays"].append(
-                    {
-                        "kind": "reg",
-                        "node": node,
-                        "dimensions": dims,
-                        # Back-compat: innermost-axis stride. Multi-dim
-                        # consumers should use ``strides`` (plural).
-                        "stride": strides[-1] if strides else int(inner_stride),
-                        "strides": strides,
-                        "relative_offset": int(node.raw_address_offset),
-                    }
-                )
-                # Phase 1 back-compat: keep ``reg_arrays`` populated so
-                # any consumer that hasn't migrated to ``arrays`` still
-                # sees the register-array subset. ``stride`` (singular)
-                # stays the innermost-axis stride for 1-D parity.
-                nodes["reg_arrays"].append(
-                    {
-                        "node": node,
-                        "dimensions": dims,
-                        "stride": strides[-1] if strides else int(inner_stride),
-                        "relative_offset": int(node.raw_address_offset),
-                    }
-                )
-
-            nodes["regs"].append(node)
-            is_flag = self._get_bool_property(node, "is_flag")
-            is_enum = self._get_bool_property(node, "is_enum")
-            # If both are set, is_flag takes precedence.
-            if is_flag:
-                nodes["flag_regs"].append(node)
-                nodes["register_members"][id(node)] = self._register_member_layout(node)
-            elif is_enum:
-                nodes["enum_regs"].append(node)
-                nodes["register_members"][id(node)] = self._register_member_layout(node)
-            for field in node.fields():
-                nodes["fields"].append(field)
-                # Per-field RDL ``encode`` UDP (sketch §8.1). The property
-                # returns a ``UserEnum`` subclass whose ``.members`` is an
-                # ordered dict of ``name -> UserEnumMember``. Coerce to a
-                # ``(name, int)`` list once so the template doesn't need
-                # to know about systemrdl internals.
-                try:
-                    enc = field.get_property("encode")
-                except LookupError:
-                    enc = None
-                if enc is not None:
-                    members = getattr(enc, "members", None)
-                    if members:
-                        nodes["field_encodes"][field.get_path()] = [
-                            (str(name), int(member.value)) for name, member in members.items()
-                        ]
-            path = node.get_path()
-            self._register_indices[path] = len(nodes["regs"]) - 1
-            key = self._register_key(node, nodes)
-            canonical = self._register_types.get(key)
-            if canonical is None:
-                canonical = node
-                self._register_types[key] = node
-                nodes["reg_types"].append(node)
-            self._register_type_names[path] = self._pybind_name_from_node(canonical)
-
+            self._collect_register(node, nodes)
         return nodes
+
+    def _collect_container(self, node: AddrmapNode | RegfileNode, nodes: Nodes) -> None:
+        """Record an addrmap/regfile (and its array shape), then recurse into its children.
+
+        Children of an arrayed container are visited at ``current_idx=0``, so each
+        child class is emitted once regardless of array size. Signals have no
+        descendants we care about and are collected flat.
+        """
+        if isinstance(node, AddrmapNode):
+            # The top node is never an array entry of itself.
+            if node.is_array and node != self.top_node:
+                nodes["arrays"].append(_array_info("addrmap", node))
+            nodes["addrmaps"].append(node)
+        else:
+            if node.is_array:
+                nodes["arrays"].append(_array_info("regfile", node))
+            nodes["regfiles"].append(node)
+        for child in node.children():
+            if isinstance(child, SignalNode):
+                nodes["signals"].append(child)
+            else:
+                self._collect_nodes(child, nodes)
+
+    def _collect_mem(self, node: MemNode, nodes: Nodes) -> None:
+        """Record a memory window; memories without children are skipped."""
+        children = list(node.children())
+        if children:
+            nodes["mems"].append(node)
+            for child in children:
+                self._collect_nodes(child, nodes)
+
+    def _collect_register(self, node: RegNode, nodes: Nodes) -> None:
+        """Record a register, its fields, flag/enum members and structural type."""
+        # A memory's registers only type its entries; they are never attributes.
+        if node.is_array and not isinstance(node.parent, MemNode):
+            info = _array_info("reg", node)
+            nodes["arrays"].append(info)
+            # ``reg_arrays`` is the register-only, single-stride view of ``arrays``
+            # kept for consumers that predate the unified list.
+            nodes["reg_arrays"].append(
+                {
+                    "node": node,
+                    "dimensions": info["dimensions"],
+                    "stride": info["stride"],
+                    "relative_offset": info["relative_offset"],
+                }
+            )
+
+        nodes["regs"].append(node)
+        # ``is_flag`` takes precedence when a register sets both.
+        if self._get_bool_property(node, "is_flag"):
+            nodes["flag_regs"].append(node)
+            nodes["register_members"][id(node)] = self._register_member_layout(node)
+        elif self._get_bool_property(node, "is_enum"):
+            nodes["enum_regs"].append(node)
+            nodes["register_members"][id(node)] = self._register_member_layout(node)
+        for field in node.fields():
+            nodes["fields"].append(field)
+            encode_members = self._field_encode_pairs(field)
+            if encode_members:
+                nodes["field_encodes"][field.get_path()] = encode_members
+
+        path = node.get_path()
+        self._register_indices[path] = len(nodes["regs"]) - 1
+        key = self._register_key(node, nodes)
+        canonical = self._register_types.get(key)
+        if canonical is None:
+            canonical = node
+            self._register_types[key] = node
+            nodes["reg_types"].append(node)
+        self._register_type_names[path] = self._pybind_name_from_node(canonical)
+
+    @staticmethod
+    def _field_encode_pairs(field: FieldNode) -> list[tuple[str, int]]:
+        """Return the field's RDL ``encode`` enum as ``(name, value)`` pairs, or ``[]``.
+
+        Coerced here so templates never touch systemrdl's ``UserEnum`` types.
+        """
+        try:
+            enc = field.get_property("encode")
+        except LookupError:
+            return []
+        members = getattr(enc, "members", None) if enc is not None else None
+        if not members:
+            return []
+        return [(str(name), int(member.value)) for name, member in members.items()]
 
     def _get_bool_property(self, node: Node, name: str) -> bool:
         """Safely read a boolean property from a node."""
