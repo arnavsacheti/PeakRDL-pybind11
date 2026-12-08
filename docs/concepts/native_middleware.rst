@@ -221,8 +221,9 @@ Python cache/observer rows use the stackable fallback adapters; their behavior i
 differentially tested against the existing register cache and ObserverChain.
 Reproduce with ``python benchmarks/bench_native_masters.py --number 10000 --repeat 5``.
 
-Packaging CI builds platform wheels with cibuildwheel on Linux, Windows and macOS
-for CPython 3.10–3.14, and tests that they actually contain the extension. The source
-distribution remains the portable fallback for other platforms/architectures.
+Packaging CI builds platform wheels with cibuildwheel for CPython 3.10–3.14 on
+Linux (manylinux and musllinux, x86_64 and aarch64), macOS (arm64 and x86_64) and
+Windows (AMD64, plus ARM64 for 3.11+), and tests that every wheel actually contains the extension.
+The source distribution remains the portable fallback for other platforms/architectures.
 The normal Ubuntu/Windows test matrix requires the extension; a separate
 extension-absent leg runs the same middleware behavior tests plus generated-module routing.

@@ -29,6 +29,12 @@ The easiest way to install PeakRDL-pybind11 is using pip:
 
    pip install peakrdl-pybind11
 
+Prebuilt wheels for CPython 3.10–3.14 include the optional native middleware
+extension and need no compiler on Linux (manylinux and musllinux, x86_64 and
+aarch64), macOS (arm64 and x86_64) and Windows (AMD64, plus ARM64 for 3.11+). Other
+platforms install from the source distribution, which builds the extension when
+a C++ compiler is available and otherwise falls back to pure Python.
+
 Optional extras
 ---------------
 

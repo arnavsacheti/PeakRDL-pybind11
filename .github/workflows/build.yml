@@ -45,7 +45,8 @@ jobs:
           - { name: manylinux-aarch64, os: ubuntu-24.04-arm, skip: "*-musllinux_*" }
           - { name: musllinux-aarch64, os: ubuntu-24.04-arm, skip: "*-manylinux_*" }
           - { name: windows-amd64, os: windows-latest }
-          - { name: windows-arm64, os: windows-11-arm }
+          # NumPy publishes no cp310 win_arm64 wheel, so the test install cannot resolve there.
+          - { name: windows-arm64, os: windows-11-arm, skip: "cp310-*" }
           - { name: macos-arm64, os: macos-latest }
           - { name: macos-x86_64, os: macos-15-intel }
     steps:
