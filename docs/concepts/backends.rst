@@ -121,6 +121,13 @@ effects raises instead of clobbering special-write fields or triggering a
 destructive read. ``snapshot()`` never dumps memory contents unless
 ``include_mem=True``.
 
+A read-modify-write puts the same value on the bus as the native backend
+(:ref:`rmw-payload`). The read is skipped when every bit is either named or
+has a write side effect. When the only bits left to carry over are read-only
+or undescribed and the register cannot be read safely (no readable field, or
+a read side effect), the write goes out without a read and those bits are
+written as zero.
+
 Native masters (recording, replay, simulation, caching, observers) from the
 optional prebuilt extension work with both backends; see
 :doc:`native_middleware`. Reset-value and access-policy signoff runs against

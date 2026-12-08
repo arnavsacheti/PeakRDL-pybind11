@@ -5,6 +5,15 @@ public:
     {{ reg | pybind_name }}_t(const std::string& name, uint64_t base_offset,
                             uint64_t relative_offset, size_t metadata_index)
         : RegisterBase(name, base_offset, relative_offset, {{ reg.size }}, metadata_index) {}
+    {% set rmw_side_effect, rmw_neutral_ones = reg | rmw_masks %}
+    {% if rmw_side_effect %}
+
+    // Fields with an onwrite side effect: modify() writes their no-op value.
+    uint64_t rmw_side_effect_mask() const override { return {{ "0x%XULL" | format(rmw_side_effect) }}; }
+    {% endif %}
+    {% if rmw_neutral_ones %}
+    uint64_t rmw_neutral_ones() const override { return {{ "0x%XULL" | format(rmw_neutral_ones) }}; }
+    {% endif %}
 
     {% for field in reg.fields() %}
     // Field: {{ field.inst_name | safe_id }}

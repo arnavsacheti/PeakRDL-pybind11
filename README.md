@@ -34,7 +34,7 @@ reg.modify(**fields)  # RMW               (1 read + 1 write)
 reg.poke(value)  # explicit "I know what I'm doing", same as .write()
 ```
 
-`field.read()` reads the parent register and slices. `field.write(v)` is shorthand for `reg.modify(field=v)` — one read, one write. The names are chosen so the bus cost is the obvious reading.
+`field.read()` reads the parent register and slices. `field.write(v)` is shorthand for `reg.modify(field=v)` — one read, one write. The names are chosen so the bus cost is the obvious reading. Only the named fields change: untouched fields with a write side effect (W1C and friends) get their no-op value, and every other bit, including bits no field describes, is written back as read — the same value on both backends.
 
 For non-clearing inspection of registers with read-side effects, use `peek()`. Side-effect-only operations are first-class: `clear()`, `set()`, `pulse()`, `acknowledge()`.
 

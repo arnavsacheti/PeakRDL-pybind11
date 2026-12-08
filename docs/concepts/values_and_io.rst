@@ -122,6 +122,45 @@ Either form returns a fully-formed ``RegisterValue``: every field not passed
 in starts at the descriptor's reset value (or zero), so the result can be
 written without an intervening read.
 
+.. _rmw-payload:
+
+What a read-modify-write writes
+-------------------------------
+
+``field.write(v)`` and ``reg.modify(...)`` change only the fields you name.
+Both backends put the same value on the bus:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Bits
+     - Written as
+   * - Fields you named
+     - The value you passed.
+   * - Untouched fields with an ``onwrite`` side effect
+     - Their no-op value: 0 for ``woclr`` / ``woset`` / ``wot``, 1 for
+       ``wzs`` / ``wzc`` / ``wzt``. A pending write-1-to-clear flag is never
+       written back as 1.
+   * - Everything else: untouched plain fields, read-only fields and bits no
+       field describes
+     - What was just read.
+
+.. code-block:: python
+
+   # ctrl reads 0x8000_0101: bit 31 is undescribed, done (bit 8, woclr) is
+   # pending, en (bit 0) is set.
+   soc.ctrl.mode.write(2)       # writes 0x8000_0005 on either backend
+
+Bits that no field describes are carried over rather than zeroed, as a C
+driver's ``reg = (reg & ~mask) | value`` would. That matters when the RDL
+describes existing hardware (vendor IP, IP-XACT imports) whose reserved bits
+must be preserved on write. Use ``reg.write(value)`` for a single raw write
+that zeroes every bit you did not supply.
+
+The data backend skips the read when nothing would be carried over, and never
+issues an implicit read that is unsafe: see :doc:`backends`.
+
 Context manager (secondary)
 ---------------------------
 

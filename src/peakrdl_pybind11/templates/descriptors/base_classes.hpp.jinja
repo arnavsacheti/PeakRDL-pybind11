@@ -531,11 +531,37 @@ public:
     }
 
     /**
+     * Read-modify-write payload masks, overridden per generated register type.
+     *
+     * ``rmw_side_effect_mask()`` covers every software-writable field with an
+     * ``onwrite`` side effect; ``rmw_neutral_ones()`` is the subset whose
+     * no-op write value is 1 (wzs/wzc/wzt). Both are 0 for a register made of
+     * plain fields only.
+     */
+    virtual uint64_t rmw_side_effect_mask() const { return 0; }
+    virtual uint64_t rmw_neutral_ones() const { return 0; }
+
+    /**
      * Read-modify-write operation with mask
+     *
+     * Bits in ``mask`` take ``value``. Untouched fields with an ``onwrite``
+     * side effect are written with their no-op value, never with what was
+     * read back (that would, for example, clear a pending write-1-to-clear
+     * flag). Every other bit is written back as read. This is the rule the
+     * data backend applies too; see ``peakrdl_pybind11/_rmw.py``.
      */
     void modify(uint64_t value, uint64_t mask) {
         uint64_t current = read();
-        uint64_t new_value = (current & ~mask) | (value & mask);
+        uint64_t new_value;
+        if (in_context_) {
+            // Staged update: the cache is the value written on exit, so side
+            // effect bits staged earlier in the context must survive.
+            new_value = (current & ~mask) | (value & mask);
+        } else {
+            new_value = (current & ~(mask | rmw_side_effect_mask()))
+                      | (rmw_neutral_ones() & ~mask)
+                      | (value & mask);
+        }
         write(new_value);
     }
 
