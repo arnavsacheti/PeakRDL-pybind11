@@ -8,20 +8,14 @@ Verifies that ``reg.write_only()``:
   (d) leaves unspecified bits as 0,
   (e) is mutually exclusive with the regular ``__enter__`` (nested -> error).
 
-Uses the same export/build harness as test_native_masters_integration.py.
-Skips automatically if cmake / pybind11 isn't available.
+Skips only if cmake / pybind11 isn't available; a failed build fails.
 """
 
-import importlib.util
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 WO_RDL = """
 addrmap wo_soc {
@@ -35,48 +29,9 @@ addrmap wo_soc {
 """
 
 
-def _build(workdir, soc_name="wo_soc"):
-    rdl_path = Path(workdir) / "wo.rdl"
-    rdl_path.write_text(WO_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = Path(workdir) / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    if subprocess.run(["cmake", ".."], cwd=build_dir,
-                      capture_output=True, text=True).returncode != 0:
-        return None
-    if subprocess.run(["cmake", "--build", ".", "--config", "Release"],
-                      cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(
-        soc_name, str(pkg_dir / "__init__.py")
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        return None
-    return module
+@pytest.fixture(scope="module")
+def mod(tmp_path_factory):
+    return build_generated_module(tmp_path_factory.mktemp("write_only"), WO_RDL, "wo_soc")
 
 
 class _CountingMaster:
@@ -97,11 +52,7 @@ class _CountingMaster:
 
 
 class TestWriteOnlyContext:
-    def test_skip_readback_and_accumulate(self, tmpdir):
-        mod = _build(tmpdir)
-        if mod is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_skip_readback_and_accumulate(self, mod):
         soc = mod.create()
         cm = _CountingMaster()
         soc.attach_master(mod.wrap_master(cm))
@@ -131,11 +82,7 @@ class TestWriteOnlyContext:
         # 0xA1. Unspecified bits (start, upper bits) are 0.
         assert cm.store[soc.cmd.offset] == 0xA1
 
-    def test_nested_with_regular_context_errors(self, tmpdir):
-        mod = _build(tmpdir)
-        if mod is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_nested_with_regular_context_errors(self, mod):
         soc = mod.create()
         cm = _CountingMaster()
         soc.attach_master(mod.wrap_master(cm))

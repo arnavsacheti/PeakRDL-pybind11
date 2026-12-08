@@ -7,22 +7,16 @@ boundary across N ops. We compare:
 * 1000 single-op ``write`` calls (the Python lambda is hit 1000 times)
 * 1 ``write_many`` call with 1000 ops (the Python batch lambda is hit once)
 
-If pybind11 / cmake aren't available we skip — same recipe as
-``tests/test_native_masters_integration.py``.
+Skips only if pybind11 / cmake aren't available; a failed build fails.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import shutil
-import subprocess
-import sys
 from typing import Any
 
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
 
 # Same minimal RDL as the integration tests; we don't actually go through
 # the register objects here, we drive the master directly.
@@ -37,45 +31,7 @@ addrmap bench_soc {
 
 @pytest.fixture(scope="module")
 def native(tmp_path_factory: pytest.TempPathFactory) -> Any:  # noqa: ANN401
-    workdir = tmp_path_factory.mktemp("bench_master")
-    rdl_path = workdir / "bench.rdl"
-    rdl_path.write_text(_BENCH_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = workdir / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name="bench_soc")
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    if subprocess.run(["cmake", ".."], cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        pytest.skip("cmake configure failed (pybind11 unavailable?)")
-    if (
-        subprocess.run(
-            ["cmake", "--build", ".", "--config", "Release"], cwd=build_dir, capture_output=True, text=True
-        ).returncode
-        != 0
-    ):
-        pytest.skip("cmake build failed")
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        pytest.skip("No built extension found")
-
-    pkg_dir = output_dir / "bench_soc"
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-    sys.path.insert(0, str(output_dir))
-
-    spec = importlib.util.spec_from_file_location("bench_soc", str(pkg_dir / "__init__.py"))
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["bench_soc"] = module
-    spec.loader.exec_module(module)
-    return module
+    return build_generated_module(tmp_path_factory.mktemp("bench_master"), _BENCH_RDL, "bench_soc")
 
 
 N_OPS = 1000

@@ -11,17 +11,15 @@ from typing import Any
 
 import pytest
 
-from tests.test_native_masters_integration import _build_test_module
+from tests._generated_build import build_generated_module
+from tests.test_native_masters_integration import NATIVE_RDL
 
 N = 10_000
 
 
 @pytest.fixture(scope="module")
 def soc(tmp_path_factory: pytest.TempPathFactory) -> Any:  # noqa: ANN401
-    workdir = tmp_path_factory.mktemp("raw_bench")
-    mod = _build_test_module(workdir)
-    if mod is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
+    mod = build_generated_module(tmp_path_factory.mktemp("raw_bench"), NATIVE_RDL, "nm_soc")
     soc = mod.create()
     soc.attach_master(mod.MockMaster())
     soc.reg_a.write(0xDEADBEEF)

@@ -24,117 +24,33 @@ where possible (cmake build dominates ~1 minute each), and confirm:
   on an arrayed SoC (the bare-attribute fallback shim isn't yet wired,
   so that test xfails — see class docstring).
 
-Cmake-gated. The ``_build_test_module`` helper mirrors the shape used
-in :mod:`tests.test_array_integration`.
+Skips only when cmake / pybind11 are missing; a failed build fails.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import os
-import shutil
-import subprocess
-import sys
 import warnings
 from pathlib import Path
 from typing import Any
 
 import pytest
-from systemrdl import RDLCompiler
 
 from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 
 # ---------------------------------------------------------------------------
-# Shared build helper -- copy-of-copy of the pattern in
-# ``tests/test_array_integration.py``. Lightly extended to accept a
-# ``strict_fields`` override (set on the exporter instance because
-# ``Pybind11Exporter.export`` doesn't accept that kwarg; the template
-# reads ``getattr(self, 'strict_fields', True)``).
+# ``Pybind11Exporter.export`` doesn't accept ``strict_fields``; the template
+# reads ``getattr(self, 'strict_fields', True)``, so set it on the instance.
 # ---------------------------------------------------------------------------
 
 
-def _build_test_module(
-    workdir: Path,
-    rdl_text: str,
-    soc_name: str,
-    *,
-    strict_fields: bool = True,
-):
-    """Export + cmake build + import. Returns module or None on failure."""
-    rdl_path = workdir / f"{soc_name}.rdl"
-    rdl_path.write_text(rdl_text)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = workdir / "out"
-    output_dir.mkdir()
+def _build_test_module(workdir: Path, rdl_text: str, soc_name: str, *, strict_fields: bool = True):
     exporter = Pybind11Exporter()
-    # ``export()`` doesn't take strict_fields; the template reads
-    # ``getattr(self, 'strict_fields', True)`` so set it as an
-    # instance attribute before calling.
     exporter.strict_fields = strict_fields
-    exporter.export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    env = os.environ.copy()
-    try:
-        import pybind11
-
-        env["pybind11_DIR"] = pybind11.get_cmake_dir()
-    except ImportError:
-        return None
-
-    if subprocess.run(
-        [
-            "cmake",
-            "-S", str(output_dir),
-            "-B", str(build_dir),
-            f"-DPython_EXECUTABLE={sys.executable}",
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-    ).returncode != 0:
-        return None
-    if subprocess.run(
-        ["cmake", "--build", str(build_dir), "--config", "Release"],
-        capture_output=True,
-        text=True,
-        env=env,
-    ).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(
-        soc_name, str(pkg_dir / "__init__.py")
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        # Catch the import-time DeprecationWarning for strict_fields=False
-        # builds (we test for it explicitly in TestArrayWithStrictFieldsFalse;
-        # here we just want a usable module). Surface other warnings.
-        with warnings.catch_warnings():
-            warnings.simplefilter("default", DeprecationWarning)
-            spec.loader.exec_module(module)
-    except Exception as exc:  # pragma: no cover - diagnostic only
-        print(f"Failed to import generated module: {exc}")
-        return None
-    return module
+    return build_generated_module(workdir, rdl_text, soc_name, exporter=exporter)
 
 
 # ---------------------------------------------------------------------------
@@ -201,8 +117,6 @@ def plain_module(tmp_path_factory):
     module = _build_test_module(
         workdir, PLAIN_ARRAY_RDL, "plain_array_soc",
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -213,8 +127,6 @@ def sim_module(tmp_path_factory):
     module = _build_test_module(
         workdir, SIM_ARRAY_RDL, "sim_array_soc",
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -225,8 +137,6 @@ def encode_module(tmp_path_factory):
     module = _build_test_module(
         workdir, ENCODE_ARRAY_RDL, "encode_array_soc",
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -238,8 +148,6 @@ def loose_module(tmp_path_factory):
         workdir, PLAIN_ARRAY_RDL, "loose_array_soc",
         strict_fields=False,
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -834,8 +742,6 @@ class TestArrayWithStrictFieldsFalse:
                 workdir, PLAIN_ARRAY_RDL, "warn_runtime_soc",
                 strict_fields=False,
             )
-        if module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
         deprecations = [
             w for w in collected if issubclass(w.category, DeprecationWarning)
         ]

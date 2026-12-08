@@ -10,16 +10,11 @@ that:
 * writes outside a transaction still go through one-by-one (no regression).
 """
 
-import importlib.util
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 TX_RDL = """
 addrmap tx_soc {
@@ -37,53 +32,9 @@ addrmap tx_soc {
 """
 
 
-def _build(workdir, soc_name="tx_soc"):
-    rdl_path = Path(workdir) / "tx.rdl"
-    rdl_path.write_text(TX_RDL)
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = Path(workdir) / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    cmake_args = ["cmake", ".."]
-    try:
-        import pybind11
-        cmake_args.append(f"-Dpybind11_DIR={pybind11.get_cmake_dir()}")
-        cmake_args.append(f"-DPython_EXECUTABLE={sys.executable}")
-    except ImportError:
-        pass
-    if subprocess.run(cmake_args, cwd=build_dir,
-                      capture_output=True, text=True).returncode != 0:
-        return None
-    if subprocess.run(["cmake", "--build", ".", "--config", "Release"],
-                      cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(soc_name, str(pkg_dir / "__init__.py"))
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:
-        print(f"Failed to import generated module: {e}")
-        return None
-    return module
+@pytest.fixture(scope="module")
+def soc_module(tmp_path_factory):
+    return build_generated_module(tmp_path_factory.mktemp("transaction"), TX_RDL, "tx_soc")
 
 
 class _CountingStore:
@@ -127,11 +78,7 @@ def _make_counting_master(soc_module):
 
 
 class TestTransaction:
-    def test_writes_batched_through_write_many(self, tmpdir):
-        soc_module = _build(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_writes_batched_through_write_many(self, soc_module):
         soc = soc_module.create()
         master, counters = _make_counting_master(soc_module)
         soc.attach_master(master)
@@ -158,11 +105,7 @@ class TestTransaction:
         assert counters.store[soc.reg_b.offset] == 0xBB
         assert counters.store[soc.reg_c.offset] == 0xCC
 
-    def test_exception_discards_queue(self, tmpdir):
-        soc_module = _build(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module")
-
+    def test_exception_discards_queue(self, soc_module):
         soc = soc_module.create()
         master, counters = _make_counting_master(soc_module)
         soc.attach_master(master)
@@ -184,11 +127,7 @@ class TestTransaction:
         assert counters.write_many_calls == 1
         assert counters.store[soc.reg_b.offset] == 0x77
 
-    def test_reads_pass_through_inside_transaction(self, tmpdir):
-        soc_module = _build(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module")
-
+    def test_reads_pass_through_inside_transaction(self, soc_module):
         soc = soc_module.create()
         master, counters = _make_counting_master(soc_module)
         soc.attach_master(master)

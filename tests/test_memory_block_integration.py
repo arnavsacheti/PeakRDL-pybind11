@@ -4,19 +4,14 @@ Builds a tiny SoC that contains a memory and verifies the new batched
 APIs round-trip against the native ``MockMaster`` and a Python
 ``CallbackMaster``, plus the bounds-checking error path.
 
-Skips automatically if cmake / pybind11 isn't available.
+Skips only if cmake / pybind11 isn't available; a failed build fails.
 """
 
-import importlib.util
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 MEM_RDL = """
 addrmap mb_soc {
@@ -32,57 +27,13 @@ addrmap mb_soc {
 """
 
 
-def _build_test_module(workdir, soc_name="mb_soc"):
-    rdl_path = Path(workdir) / "mb.rdl"
-    rdl_path.write_text(MEM_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = Path(workdir) / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    if subprocess.run(["cmake", ".."], cwd=build_dir,
-                      capture_output=True, text=True).returncode != 0:
-        return None
-    if subprocess.run(["cmake", "--build", ".", "--config", "Release"],
-                      cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(
-        soc_name, str(pkg_dir / "__init__.py")
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:  # pragma: no cover - debug helper
-        print(f"Failed to import generated module: {e}")
-        return None
-    return module
+@pytest.fixture(scope="module")
+def soc_module(tmp_path_factory):
+    return build_generated_module(tmp_path_factory.mktemp("memory_block"), MEM_RDL, "mb_soc")
 
 
 class TestMemoryBlock:
-    def test_read_block_write_block_round_trip(self, tmpdir):
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_read_block_write_block_round_trip(self, soc_module):
         soc = soc_module.create()
         soc.attach_master(soc_module.MockMaster())
 
@@ -110,15 +61,11 @@ class TestMemoryBlock:
         assert again[16:19] == [0xAA, 0xBB, 0xCC]
         assert again[19] == values[19]
 
-    def test_read_block_with_callback_master_batches(self, tmpdir):
+    def test_read_block_with_callback_master_batches(self, soc_module):
         """Each entry still hops Python via CallbackMaster's default
         ``read_many`` (loops ``read``), but the call shape -- one
         Python-level method invocation on the memory -- exercises the
         batched plumbing end-to-end."""
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
         soc = soc_module.create()
         store = {}
         cb = soc_module.CallbackMaster(
@@ -130,11 +77,7 @@ class TestMemoryBlock:
         soc.data_mem.write_block(0, [i + 1 for i in range(8)])
         assert list(soc.data_mem.read_block(0, 8)) == [i + 1 for i in range(8)]
 
-    def test_bounds_checking(self, tmpdir):
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_bounds_checking(self, soc_module):
         soc = soc_module.create()
         soc.attach_master(soc_module.MockMaster())
 

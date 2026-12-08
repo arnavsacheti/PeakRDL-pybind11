@@ -12,20 +12,15 @@ Set ``PEAKRDL_BENCH_TRANSACTION_LOOPS=N`` to override the number of loops per
 benchmark iteration.
 """
 
-import importlib.util
 import os
-import shutil
-import subprocess
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
 
 
 def _build_module(workdir: Path, num_regs: int, soc_name: str = "tx_bench_soc") -> Any:  # noqa: ANN401
@@ -34,54 +29,7 @@ def _build_module(workdir: Path, num_regs: int, soc_name: str = "tx_bench_soc") 
     )
     rdl_src = f"addrmap {soc_name} {{\n{body}\n}};\n"
 
-    rdl_path = workdir / "bench.rdl"
-    rdl_path.write_text(rdl_src)
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = workdir / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-    cmake_args = ["cmake", ".."]
-    try:
-        import pybind11
-
-        cmake_args.append(f"-Dpybind11_DIR={pybind11.get_cmake_dir()}")
-        cmake_args.append(f"-DPython_EXECUTABLE={sys.executable}")
-    except ImportError:
-        pass
-    if subprocess.run(cmake_args, cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-    if (
-        subprocess.run(
-            ["cmake", "--build", ".", "--config", "Release"], cwd=build_dir, capture_output=True, text=True
-        ).returncode
-        != 0
-    ):
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(soc_name, str(pkg_dir / "__init__.py"))
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:
-        print(f"Failed to import generated module: {e}")
-        return None
-    return module
+    return build_generated_module(workdir, rdl_src, soc_name)
 
 
 def _time_loops(fn: Callable[[], None], loops: int) -> float:
@@ -121,8 +69,6 @@ def _run_bench(soc: Any, master_label: str, loops: int) -> tuple[float, float]: 
 
 def test_transaction_vs_individual_writes(tmp_path: Path) -> None:
     soc_module = _build_module(tmp_path, num_regs=50)
-    if soc_module is None:
-        pytest.skip("Could not build benchmark module (cmake/pybind11 unavailable)")
 
     loops = int(os.environ.get("PEAKRDL_BENCH_TRANSACTION_LOOPS", "200"))
 
