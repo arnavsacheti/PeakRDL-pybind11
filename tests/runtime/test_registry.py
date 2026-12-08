@@ -309,10 +309,16 @@ def test_runtime_re_exports_register_value_alias() -> None:
 
 
 def test_top_level_init_re_exports_value_aliases() -> None:
-    """Top-level peakrdl_pybind11 exposes both legacy and new value names."""
-    from peakrdl_pybind11 import FieldInt, FieldValue, RegisterInt, RegisterValue
+    """Top-level peakrdl_pybind11 exposes both legacy and new value names.
 
-    assert issubclass(RegisterValue, int)
-    assert issubclass(FieldValue, int)
+    The canonical names must be the classes reads return (docs/api/int_types.rst
+    documents ``peakrdl_pybind11.RegisterValue`` as what ``reg.read()`` gives),
+    so ``isinstance(reg.read(), peakrdl_pybind11.RegisterValue)`` holds.
+    """
+    from peakrdl_pybind11 import FieldInt, FieldValue, RegisterInt, RegisterValue
+    from peakrdl_pybind11.runtime import values
+
+    assert RegisterValue is values.RegisterValue
+    assert FieldValue is values.FieldValue
     assert issubclass(RegisterInt, int)
     assert issubclass(FieldInt, int)
