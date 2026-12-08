@@ -32,32 +32,12 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, cast
 
+from .errors import SideEffectError
+
 # Unit 4 will define a typed Info; for now we type it loosely so callers can
 # pass anything with ``.path`` / ``.access`` / ``.on_read``.
 Info = Any
 PathStr = str
-
-# ---------------------------------------------------------------------------
-# Errors
-# ---------------------------------------------------------------------------
-
-# Sibling Unit 2 will own the canonical exception hierarchy. Until it lands,
-# define ``SideEffectError`` here and try to alias the canonical version when
-# available. This preserves ``except SideEffectError`` ergonomics across the
-# transition.
-try:  # pragma: no cover — sibling unit not present in this PR
-    from peakrdl_pybind11.errors import SideEffectError as _CanonicalSideEffectError
-
-    SideEffectError = _CanonicalSideEffectError
-except ImportError:
-
-    class SideEffectError(RuntimeError):
-        """A read or write would have a side effect that the caller forbade.
-
-        Raised when ``soc.snapshot()`` would have to issue a destructive read
-        (e.g. clear-on-read) without ``allow_destructive=True``, or when
-        :func:`peek` is called on a register or master that cannot peek.
-        """
 
 
 # ---------------------------------------------------------------------------
