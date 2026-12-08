@@ -36,10 +36,12 @@ jobs:
 
       - name: Scaling gates (same-run ratios, see benchmarks/scaling.py)
         run: |
-          # Arrayed: full build + runtime; latency/.so/import must not grow with N.
-          uv run --with pybind11 python benchmarks/scaling.py --shapes arrayed \
+          # Arrayed and memrich (arrays of memories, up to 1M-word windows): full
+          # build + runtime; latency/.so/import must not grow with N.
+          uv run --with pybind11 python benchmarks/scaling.py --shapes arrayed memrich \
             --sizes 1024 16384 1048576 --build --out scaling-arrayed.json --check
-          # Flat/replicated: per-type native classes keep builds small; flat builds at 1024 only.
+          # Flat/replicated: one class per structural type keeps builds small; flat
+          # output outside schema.json must not grow with instance paths.
           uv run --with pybind11 python benchmarks/scaling.py --shapes flat replicated \
             --sizes 1024 16384 --build --out scaling-native.json --check
 

@@ -144,6 +144,7 @@ _STUB_RESERVED_NAMES: frozenset[str] = frozenset(
     {
         "AccessOp",
         "Annotated",
+        "Any",
         "Callable",
         "CallbackMaster",
         "FieldBase",
@@ -152,8 +153,12 @@ _STUB_RESERVED_NAMES: frozenset[str] = frozenset(
         "Iterator",
         "Literal",
         "Master",
+        "MemView",
+        "MemWindow",
+        "MemoryBase",
         "MmapMaster",
         "MockMaster",
+        "NDArray",
         "NodeBase",
         "Protocol",
         "Range",
@@ -220,11 +225,95 @@ class ArrayInfo(TypedDict):
     """
 
     kind: str
-    node: RegNode | RegfileNode | AddrmapNode
+    node: RegNode | RegfileNode | AddrmapNode | MemNode
     dimensions: list[int]
     stride: int
     strides: list[int]
     relative_offset: int
+
+
+class ChildInfo(TypedDict):
+    """One named child of a generated container, memory, or the SoC class.
+
+    Everything that differs between two instances of a shared class lives in
+    the parent: the member's name, its relative offset and its instance-index
+    offset. ``index`` counts from the parent's index base in the instance
+    table (registers and memories, depth first); ``named`` is the child's
+    named-definition key, resolved to the ``hint`` stub annotation once named
+    types are finalized.
+    """
+
+    name: str
+    rdl_name: str
+    cls: str
+    offset: int
+    index: int
+    named: NamedTypeKey | None
+    hint: str
+
+
+class ContainerTypeInfo(TypedDict):
+    """A generated regfile/addrmap class, shared by structurally identical instances."""
+
+    kind: str
+    cls: str
+    node: RegfileNode | AddrmapNode
+    children: list[ChildInfo]
+
+
+class MemoryTypeInfo(TypedDict):
+    """A generated memory-window class.
+
+    ``stride`` is the byte distance between words (SystemRDL's power-of-two
+    storage slot); ``word_bytes`` is the access width the master sees.
+    ``children`` are the memory's declared (virtual) registers.
+    """
+
+    kind: str
+    cls: str
+    node: MemNode
+    children: list[ChildInfo]
+    entries: int
+    stride: int
+    word_bytes: int
+    width: int
+    readable: bool
+    writable: bool
+
+
+class ArrayLevel(TypedDict):
+    """One axis of a generated array: ``ArrayBase<value>`` with fixed count and stride."""
+
+    cls: str
+    value: str
+    count: int
+    stride: int
+    outer: bool
+
+
+class ArrayTypeInfo(TypedDict):
+    """A generated (possibly multi-dimensional) array class chain.
+
+    ``levels`` lists the axes innermost first; only the outermost level
+    carries the user-facing name, every level hands its entries the element
+    name and instance index it received.
+    """
+
+    kind: str
+    cls: str
+    node: RegNode | RegfileNode | AddrmapNode | MemNode
+    entry: str
+    dimensions: list[int]
+    levels: list[ArrayLevel]
+
+
+NodeTypeInfo = ContainerTypeInfo | MemoryTypeInfo | ArrayTypeInfo
+
+# Instance-table layout of one generated container or memory class:
+# ``(self_indexed, ((rdl_name, array_suffix, index_offset, child_layout), ...))``.
+# Memories are self-indexed (their own index precedes their registers'); a
+# child layout of -1 marks a register.
+InstanceLayout = tuple[bool, tuple[tuple[str, str, int, int], ...]]
 
 
 class NamedTypeInfo(TypedDict):
@@ -252,6 +341,7 @@ class Nodes(TypedDict):
     # and post-export plugins; only this list emits native classes.
     reg_types: list[RegNode]
     fields: list[FieldNode]
+    # Every memory instance path, including memories without registers.
     mems: list[MemNode]
     flag_regs: list[RegNode]
     enum_regs: list[RegNode]
@@ -274,40 +364,32 @@ class Nodes(TypedDict):
     # ``RegNode.fields()`` returns fresh ``FieldNode`` wrappers every call —
     # identity is per-iteration, but ``get_path()`` is stable.
     field_encodes: dict[str, list[tuple[str, int]]]
-    # Unified arrayed-node list (Phase 2 of Tier 3 array support;
-    # issue #138). Each entry carries a ``kind`` (``"reg"`` /
-    # ``"regfile"``) discriminator plus the underlying entry-type node,
-    # dimensions, stride, and relative-offset. Templates iterate
-    # ``nodes["arrays"]`` and filter by ``kind`` where their emission
-    # differs (e.g. ``descriptors/arrays.hpp.jinja`` emits only
-    # ``kind == "reg"`` because regfile-array typedefs need
-    # ``<rf>_t`` to be complete and therefore live in a separate
-    # partial included after ``regfiles.hpp.jinja``).
-    #
-    # Consumed by:
-    #
-    # * ``descriptors/arrays.hpp.jinja`` — emits ``<reg>_array_t :
-    #   ArrayBase<<reg>_t>`` per ``kind == "reg"`` entry.
-    # * ``descriptors/regfile_arrays.hpp.jinja`` — emits
-    #   ``<rf>_array_t : ArrayBase<<rf>_t>`` per ``kind == "regfile"``
-    #   entry. Included **after** ``regfiles.hpp.jinja`` so
-    #   ``std::vector<<rf>_t>`` sees the complete type.
-    # * ``bindings_main.cpp.jinja`` / ``bindings.cpp.jinja`` — emit the
-    #   per-array pybind11 binding (``__len__``, int/slice ``__getitem__``,
-    #   ``__iter__``, ``shape``, ``stride``).
-    # * ``runtime.py.jinja`` — emits the ``_ARRAY_PATHS`` list and a
-    #   post-create hook that swaps the raw C++ array node for an
-    #   :class:`ArrayView` wrapper.
-    #
-    # Current scope: 1-D and multi-dim register / regfile / addrmap
-    # arrays at the SoC root or under non-arrayed parents. Field arrays
-    # use a separate ``FieldArray`` runtime wrapper (Phase 4 of issue
-    # #138) and aren't tracked here.
+    # Arrayed nodes the generated runtime wraps in :class:`ArrayView`
+    # (issue #138): registers, regfiles, addrmaps and memories, keyed by
+    # instance path. Each entry carries a ``kind`` discriminator plus the
+    # entry-type node, dimensions, per-axis strides and relative offset.
+    # ``runtime.py.jinja`` renders them as ``_ARRAY_PATHS``. Register arrays
+    # declared inside a memory are not listed: they stay raw native arrays.
+    # The generated array *classes* come from ``node_types``. Field arrays
+    # use a separate ``FieldArray`` runtime wrapper (Phase 4 of issue #138).
     arrays: list["ArrayInfo"]
     # Phase 1 back-compat alias. Populated as the ``kind == "reg"``
     # subset of ``arrays``; downstream code that hasn't been migrated
     # to the unified list can still iterate ``reg_arrays``.
     reg_arrays: list["RegArrayInfo"]
+    # One entry per generated regfile/addrmap/memory/array class, shared by
+    # every structurally identical instance, in dependency order (members
+    # before the classes that hold them).
+    node_types: list[NodeTypeInfo]
+    # Members of the generated SoC class.
+    top_children: list[ChildInfo]
+    # Instance table backing ``info.name`` / ``info.path``: one layout per
+    # generated container/memory class plus the root's, the root layout id
+    # and path, and the number of indexed nodes (registers and memories).
+    instance_layouts: list[InstanceLayout]
+    instance_root: int
+    instance_root_path: str
+    instance_count: int
     # Named definitions, deduplicated by elaborated component kind and type
     # name. Consumed by the .pyi generator to emit structural protocols for
     # reusable RDL types such as ``channel_regs``.
@@ -344,7 +426,7 @@ def _compute_per_axis_strides(dimensions: list[int], inner_stride: int) -> list[
     return strides
 
 
-def _array_info(kind: str, node: RegNode | RegfileNode | AddrmapNode) -> "ArrayInfo":
+def _array_info(kind: str, node: RegNode | RegfileNode | AddrmapNode | MemNode) -> "ArrayInfo":
     """Describe an arrayed node for the ``ArrayBase<entry_t>`` codegen.
 
     Uses ``raw_address_offset`` because ``address_offset`` raises on an un-indexed
@@ -383,5 +465,11 @@ def _empty_nodes() -> "Nodes":
         "field_encodes": {},
         "arrays": [],
         "reg_arrays": [],
+        "node_types": [],
+        "top_children": [],
+        "instance_layouts": [],
+        "instance_root": -1,
+        "instance_root_path": "",
+        "instance_count": 0,
         "named_types": [],
     }

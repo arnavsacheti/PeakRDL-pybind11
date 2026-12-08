@@ -11,7 +11,6 @@ from systemrdl.node import MemNode, RegNode, RootNode
 
 from peakrdl_pybind11.datadriven import (
     Memory,
-    Node,
     RegisterDatabase,
     build_database,
     create,
@@ -733,41 +732,6 @@ def test_memrich_benchmark_contains_arrays_without_changing_register_count(tmp_p
     eval(expression, {"s": soc}).write(17)
     soc.banks[1][1][1000] = 31
     assert soc.banks[1][1][1000] == 31
-
-
-def test_native_memrich_variant_preserves_memory_population_and_geometry(tmp_path: Path) -> None:
-    from benchmarks.scaling import make_rdl
-
-    data = create(build_database(compile_rdl(tmp_path, make_rdl("memrich", 1024)[0])))
-    native = create(build_database(compile_rdl(tmp_path, make_rdl("memrich", 1024, backend="native")[0])))
-
-    def geometry(soc: Node) -> list[tuple[int, int, int, int]]:
-        return [
-            (node.address, node.size, node.entries, node.width)
-            for node in soc.walk()
-            if isinstance(node, Memory)
-        ]
-
-    assert geometry(data) == geometry(native)
-    assert data.database.register_count == native.database.register_count == 1024
-    assert native.bank3.address == data.banks[1][1].address
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="Native array-of-mem: descriptors/memories.hpp.jinja:10 uses mem.address_offset with unknown index",
-)
-def test_native_memory_arrays_remain_an_explicit_export_gap(tmp_path: Path) -> None:
-    from benchmarks.scaling import make_rdl
-    from peakrdl_pybind11 import Pybind11Exporter
-
-    root = compile_rdl(tmp_path, make_rdl("memrich", 1024, backend="data")[0])
-    try:
-        Pybind11Exporter().export(root.top, tmp_path / "native", soc_name="memrich")
-    except ValueError as error:
-        assert "Index of array element must be known to derive address" in str(error)
-        raise
 
 
 def test_memory_snapshot_retains_destructive_register_read_guard(tmp_path: Path) -> None:

@@ -39,3 +39,25 @@ def test_fixed_layout_artifact_and_import_growth_fails_the_gate(
     rows = [_row(backend, shape, 1024, **{metric: low}), _row(backend, shape, 1048576, **{metric: high})]
     fails = check(rows, None, args)
     assert [f.split(" grew ")[0] for f in fails] == ([f"{shape}: {metric}"] if grew else [])
+
+
+@pytest.mark.parametrize("bytes_per_path,grew", [(0, False), (40, True)])
+def test_flat_output_outside_schema_must_not_scale_with_instance_paths(bytes_per_path: int, grew: bool) -> None:
+    """Shared classes leave ~350 bytes per top-level block (SoC member, binding, stub, layout entry)."""
+    args = argparse.Namespace(
+        backend="native",
+        latency_ratio=1.2,
+        flat_ratio=1.5,
+        path_elasticity=0.1,
+        regress_ratio=1.5,
+        max_create_s=1.0,
+        max_rss_gb=1.0,
+    )
+    rows = []
+    for n in (1024, 16384):
+        codegen = 148_000 + 350 * (n // 64) + bytes_per_path * n
+        schema = 3_870 * n
+        rows.append(_row("native", "flat", n, gen_bytes=codegen + schema, schema_bytes=schema))
+    fails = check(rows, None, args)
+    assert any(f.startswith("flat: output outside schema.json") for f in fails) is grew
+    assert not any(f.startswith("XPASS") for f in fails)

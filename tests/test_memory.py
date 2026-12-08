@@ -96,15 +96,14 @@ class TestMemoryExport:
             
             # Verify MemoryBase class is present
             assert 'class MemoryBase' in content
-            assert 'template<typename EntryType>' in content
             
             # Verify memory classes are generated
-            assert 'class mem_test__data_mem_t' in content
-            assert 'class mem_test__small_mem_t' in content
+            assert 'class mem_test__data_mem_t : public MemoryBase' in content
+            assert 'class mem_test__small_mem_t : public MemoryBase' in content
             
-            # Both memories have structurally identical register entries.
-            # Their containers remain distinct, but share the first entry type.
-            assert content.count('MemoryBase<mem_test__data_mem__entry_t>') == 4
+            # Both memories declare structurally identical registers, which
+            # share one register type; the memories differ in depth.
+            assert content.count('mem_test__data_mem__entry_t entry{"entry", offset_, 0x0, index_base_ + 1};') == 2
             assert 'class mem_test__small_mem__entry_t' not in content
             
             # Verify vector header included
@@ -124,13 +123,11 @@ class TestMemoryExport:
             with open(os.path.join(tmpdir, 'mem_test_bindings.cpp')) as f:
                 content = f.read()
             
-            # Verify list-like interface bindings
+            # Verify the word-window interface bindings
             assert '__len__' in content
             assert '__getitem__' in content
-            assert '__iter__' in content
-            
-            # Verify slice support
-            assert 'py::slice' in content
+            assert '__setitem__' in content
+            assert 'read_block' in content
             
             # Verify pybind11/stl.h included
             assert '#include <pybind11/stl.h>' in content

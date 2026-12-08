@@ -593,17 +593,21 @@ _FIELD_ENCODE_TYPES: dict[type, dict[str, type]] = {
 # extension surface so sibling units can read additional keys.
 # Wrapping is idempotent: each enhancement checks for ``__peakrdl_enhanced__``
 # (set by ``runtime/_default_shims.py``) and bails out on the second pass.
-# Instance-path metadata stays separate from shared class metadata. The
-# native register (and its fields) carries only an index into this table.
-# Array/memory entries share their RDL path but expose their own offsets.
-_REGISTER_INFO: dict[int, dict] = {
-{% for reg in nodes.regs %}
-    {{ reg | register_index }}: {
-        "name": {{ reg.inst_name | python_string }},
-        "path": {{ reg.get_path() | python_string }},
-    },
+# Instance-path metadata stays separate from shared class metadata. A native
+# register or memory carries only its index into this table; names and paths
+# are derived on demand from one layout per generated class (see
+# ``runtime/_instances.py``). Array elements share their RDL path but expose
+# their own offsets.
+from peakrdl_pybind11.runtime._instances import InstanceTable as _InstanceTable
+
+_INSTANCE_LAYOUTS: tuple = (
+{% for layout in nodes.instance_layouts %}
+    {{ layout | python_string }},
 {% endfor %}
-}
+)
+_INSTANCE_INFO = _InstanceTable(
+    {{ nodes.instance_root_path | python_string }}, {{ nodes.instance_root }}, _INSTANCE_LAYOUTS, {{ nodes.instance_count }}
+)
 
 _REGISTER_TYPE_INFO: dict[type, dict] = {
 {% for reg in nodes.reg_types %}
@@ -671,7 +675,7 @@ for _reg_cls, _spec in _REGISTER_FIELDS.items():
             "enum_type": _ENUM_REG_TYPES.get(_reg_cls),
             "encode_types": _FIELD_ENCODE_TYPES.get(_reg_cls, {}),
             "field_info": _REGISTER_FIELD_INFO.get(_reg_cls, {}),
-            "instances": _REGISTER_INFO,
+            "instances": _INSTANCE_INFO,
             **_REGISTER_TYPE_INFO.get(_reg_cls, {}),
         },
     )
@@ -681,7 +685,7 @@ for _field_cls in _FIELD_CLASSES:
         _field_cls,
         {
             "encode": _FIELD_ENCODES.get(_field_cls),
-            "instances": _REGISTER_INFO,
+            "instances": _INSTANCE_INFO,
             **_FIELD_META.get(_field_cls, {}),
         },
     )
@@ -700,3 +704,26 @@ else:
         _peakrdl_registry.attach_node_attributes(_reg_cls)
     for _field_cls in _FIELD_CLASSES:
         _peakrdl_registry.attach_node_attributes(_field_cls)
+
+{% set _memory_types = nodes.node_types | selectattr("kind", "equalto", "mem") | list %}
+{% if _memory_types %}
+# Memory windows: word-indexed with the ``MemView`` surface (slices, NumPy
+# interop, buffered windows, access checks; ``runtime/mem_view.py``) and an
+# ``.info`` resolved through the same instance table as registers.
+from peakrdl_pybind11.runtime import mem_view as _peakrdl_mem_view
+
+_MEMORY_TYPE_INFO: dict[type, dict] = {
+{% for mem in _memory_types %}
+    {{ mem.cls }}: {
+        "regwidth": {{ mem.width }},
+        "desc": {{ mem.node.get_property('desc') | python_string }},
+    },
+{% endfor %}
+}
+
+for _mem_cls, _mem_meta in _MEMORY_TYPE_INFO.items():
+    _mem_cls._node_kind = "mem"
+    _mem_cls.__peakrdl_meta__ = {"instances": _INSTANCE_INFO, **_mem_meta}
+    _peakrdl_mem_view.enhance_mem_class(_mem_cls)
+    _peakrdl_registry.attach_node_attributes(_mem_cls)
+{% endif %}

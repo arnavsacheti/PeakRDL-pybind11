@@ -568,10 +568,11 @@ addrmap relocate_soc {
 def test_issue_38_memory_set_offset_preserves_entry_identity() -> None:
     """Compile a g++ probe that:
 
-      1. holds a pointer to a memory entry,
-      2. calls ``mem.set_offset(...)`` to relocate the array,
-      3. confirms the *same* entry pointer reflects the new absolute
-         address (i.e. the entry was updated in place, not reassigned).
+      1. holds a pointer to the memory's register,
+      2. calls ``soc.set_offset(...)`` to relocate the map,
+      3. confirms the *same* register pointer reflects the new absolute
+         address (updated in place, not reassigned) and that memory words
+         follow the relocated base.
     """
     cxx = shutil.which("g++") or shutil.which("clang++")
     if cxx is None:
@@ -587,30 +588,39 @@ def test_issue_38_memory_set_offset_preserves_entry_identity() -> None:
 
 int main() {
     relocate_soc::relocate_soc_t soc;
+    relocate_soc::MockMaster master;
+    soc.attach_master(&master);
 
-    // Initial layout: ctrl_mem at 0x1000 with 32-bit (4-byte) entries.
-    auto* entry2_before = &soc.ctrl_mem[2];
-    auto offset_before  = entry2_before->offset();
-    if (offset_before != 0x1000ull + 2 * 4) {
-        std::fprintf(stderr, "entry[2] initial offset = 0x%llx, expected 0x1008\n",
-                     (unsigned long long)offset_before);
+    // Initial layout: ctrl_mem at 0x1000 with 32-bit (4-byte) words.
+    auto* entry_before = &soc.ctrl_mem.entry;
+    if (entry_before->offset() != 0x1000ull) {
+        std::fprintf(stderr, "entry initial offset = 0x%llx, expected 0x1000\n",
+                     (unsigned long long)entry_before->offset());
         return 1;
+    }
+    soc.ctrl_mem.write_word(2, 0xAB);
+    if (master.read(0x1008ull, 4) != 0xAB) {
+        std::fprintf(stderr, "word[2] did not land at 0x1008\n");
+        return 2;
     }
 
     // Relocate the whole SoC.
     soc.set_offset(0x80000000ull);
 
     // Pointer must still be valid AND must reflect the new layout.
-    auto* entry2_after = &soc.ctrl_mem[2];
-    if (entry2_after != entry2_before) {
-        std::fprintf(stderr, "entry[2] address changed across set_offset\n");
-        return 2;
-    }
-    auto offset_after = entry2_before->offset();
-    if (offset_after != 0x80001000ull + 2 * 4) {
-        std::fprintf(stderr, "entry[2] post-relocate offset = 0x%llx, expected 0x80001008\n",
-                     (unsigned long long)offset_after);
+    if (&soc.ctrl_mem.entry != entry_before) {
+        std::fprintf(stderr, "entry address changed across set_offset\n");
         return 3;
+    }
+    if (entry_before->offset() != 0x80001000ull) {
+        std::fprintf(stderr, "entry post-relocate offset = 0x%llx, expected 0x80001000\n",
+                     (unsigned long long)entry_before->offset());
+        return 4;
+    }
+    soc.ctrl_mem.write_word(2, 0xCD);
+    if (master.read(0x80001008ull, 4) != 0xCD) {
+        std::fprintf(stderr, "word[2] did not follow the relocated base\n");
+        return 5;
     }
     return 0;
 }

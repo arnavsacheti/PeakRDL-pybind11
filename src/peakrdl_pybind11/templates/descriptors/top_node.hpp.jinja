@@ -23,10 +23,8 @@ public:
     }
 
     void propagate_master(Master* master) {
-        {% for child in top_node.children() %}
-        {% if child.inst_name %}
-        {{ child.inst_name | safe_id }}.set_master(master);
-        {% endif %}
+        {% for child in nodes.top_children %}
+        {{ child.name }}.set_master(master);
         {% endfor %}
     }
 
@@ -39,23 +37,13 @@ public:
      */
     void set_offset(uint64_t base_offset) override {
         NodeBase::set_offset(base_offset);
-        {% for child in top_node.children() %}
-        {% if child.inst_name %}
-        {{ child.inst_name | safe_id }}.set_offset(offset_);
-        {% endif %}
+        {% for child in nodes.top_children %}
+        {{ child.name }}.set_offset(offset_);
         {% endfor %}
     }
 
-    // Parents supply each shared register type's instance name and offset.
-    // Arrays and non-register children retain their single-base constructor.
-    {% for child in top_node.children() %}
-    {% if child.inst_name %}
-    {% set _child_suffix = '_array_t' if child.is_array else '_t' %}
-    {% if child is register and not child.is_array %}
-    {{ child | register_type }}_t {{ child.inst_name | safe_id }}{"{{ child.inst_name | safe_id }}", offset_, 0x{{ "%x" | format(child.address_offset) }}, {{ child | register_index }}};
-    {% else %}
-    {{ child | pybind_name }}{{ _child_suffix }} {{ child.inst_name | safe_id }}{offset_};
-    {% endif %}
-    {% endif %}
+    // Every member takes (name, base, relative offset, instance index).
+    {% for child in nodes.top_children %}
+    {{ child.cls }} {{ child.name }}{"{{ child.name }}", offset_, 0x{{ "%x" | format(child.offset) }}, {{ child.index }}};
     {% endfor %}
 };

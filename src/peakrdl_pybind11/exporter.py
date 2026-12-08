@@ -22,6 +22,9 @@ from systemrdl.node import (
 from ._node_model import (
     _RESERVED_WORDS,
     _STUB_RESERVED_NAMES,
+    ArrayLevel,
+    ChildInfo,
+    InstanceLayout,
     NamedTypeKey,
     Nodes,
     _array_info,
@@ -65,13 +68,7 @@ class Pybind11Exporter:
         )
         self.env.filters["pybind_name"] = self._pybind_name_from_node
         self.env.filters["enum_member"] = self._enum_member_name
-        self.env.filters["register_type"] = self._register_type_name
-        self.env.filters["register_index"] = self._register_index
-
-        def is_register(value: object) -> bool:
-            return isinstance(value, RegNode)
-
-        self.env.tests["register"] = is_register
+        self.env.filters["node_class"] = self._node_class_name
         self.env.filters["cpp_string"] = self._cpp_string_escape
         # ``repr`` produces a properly-quoted, escape-safe Python literal
         # for any value — used by the signals block in ``runtime.py.jinja``
@@ -104,9 +101,16 @@ class Pybind11Exporter:
         # the stub side and the permissive ``TagsNamespace`` at runtime.
         self._udp_type_map: dict[str, str] = {}
         self._named_type_names: dict[NamedTypeKey, str] = {}
-        self._register_type_names: dict[str, str] = {}
-        self._register_indices: dict[str, int] = {}
+        # Collection state, reset by ``_collect_nodes``: generated class per
+        # instance path, canonical register per structural key, generated
+        # class (and instance layout) per structural container/memory/array
+        # key, and the running instance index (registers and memories).
+        self._class_names: dict[str, str] = {}
         self._register_types: dict[tuple[object, ...], RegNode] = {}
+        self._node_types: dict[tuple[object, ...], tuple[str, int]] = {}
+        self._child_lists: list[list[ChildInfo]] = []
+        self._layouts: list[InstanceLayout] = []
+        self._instance_count = 0
 
         # Discover sibling-unit exporter plugins. Each plugin's
         # ``register(self)`` runs immediately so it can install Jinja
@@ -352,17 +356,12 @@ class Pybind11Exporter:
             self._name_cache[path] = self._sanitize_identifier(sanitized_path)
         return self._name_cache[path]
 
-    def _register_type_name(self, node: Node) -> str:
-        """Return the canonical native class stem, leaving parent types path-specific."""
-        if isinstance(node, RegNode):
-            name = self._register_type_names.get(node.get_path())
-            if name is not None:
-                return name
-        return self._pybind_name_from_node(node)
+    def _node_class_name(self, node: Node) -> str | None:
+        """Generated class of an instance path (shared per structural type, ``_array_t`` for arrays).
 
-    def _register_index(self, node: RegNode) -> int:
-        """Index of an instance path in the generated runtime metadata table."""
-        return self._register_indices[node.get_path()]
+        ``None`` for nodes without a class of their own, such as signals.
+        """
+        return self._class_names.get(node.get_path())
 
     def _register_key(self, reg: RegNode, nodes: Nodes) -> tuple[object, ...]:
         """Fingerprint everything baked into a register, its fields and Python surface.
@@ -469,7 +468,7 @@ class Pybind11Exporter:
         return self._named_type_names.get(key) if key is not None else None
 
     def _finalize_named_types(self, nodes: Nodes) -> None:
-        """Deduplicate named definitions and allocate collision-free Python names."""
+        """Deduplicate named definitions, allocate collision-free Python names, resolve child hints."""
         seen: set[NamedTypeKey] = set()
         used_names = set(_STUB_RESERVED_NAMES)
         self._named_type_names = {}
@@ -498,6 +497,12 @@ class Pybind11Exporter:
                         "node": node,
                     }
                 )
+        # A member's stub annotation is its named protocol when it has one,
+        # otherwise its generated class (always the class for arrays).
+        for children in self._child_lists:
+            for child in children:
+                named = child["named"]
+                child["hint"] = (self._named_type_names.get(named) if named else None) or child["cls"]
 
     def _generate_descriptors(self, nodes: Nodes) -> None:
         """Generate C++ descriptor header file"""
@@ -768,55 +773,195 @@ class Pybind11Exporter:
             with filepath.open("w", encoding="utf-8") as f:
                 f.write(output)
 
-    def _collect_nodes(self, node: Node, nodes: Nodes | None = None) -> Nodes:
-        """Walk the elaborated tree depth-first, gathering what the templates consume."""
-        if nodes is None:
-            self._register_type_names.clear()
-            self._register_indices.clear()
-            self._register_types.clear()
-            nodes = _empty_nodes()
+    def _collect_nodes(self, top: AddrmapNode) -> Nodes:
+        """Walk the elaborated tree depth-first, gathering what the templates consume.
 
-        if isinstance(node, (AddrmapNode, RegfileNode)):
-            self._collect_container(node, nodes)
-        elif isinstance(node, MemNode):
-            self._collect_mem(node, nodes)
-        elif isinstance(node, RegNode):
-            self._collect_register(node, nodes)
+        The root's children become members of the SoC class. Every other
+        container, memory and array maps to one generated class per structural
+        type; instances differ only in what their parent passes in: name,
+        relative offset and instance-index base. Registers and memories are
+        numbered depth first, so each instance of a shared class owns a
+        contiguous index range laid out identically.
+        """
+        self._class_names.clear()
+        self._register_types.clear()
+        self._node_types.clear()
+        self._child_lists = []
+        self._layouts = []
+        self._instance_count = 0
+        nodes = _empty_nodes()
+        nodes["addrmaps"].append(top)
+        children, layout = self._collect_children(top, nodes, 0)
+        self._child_lists.append(children)
+        nodes["top_children"] = children
+        nodes["instance_root"] = self._add_layout(False, layout)
+        nodes["instance_root_path"] = top.get_path()
+        nodes["instance_layouts"] = self._layouts
+        nodes["instance_count"] = self._instance_count
         return nodes
 
-    def _collect_container(self, node: AddrmapNode | RegfileNode, nodes: Nodes) -> None:
-        """Record an addrmap/regfile (and its array shape), then recurse into its children.
+    def _collect_children(
+        self, node: AddrmapNode | RegfileNode | MemNode, nodes: Nodes, index_base: int
+    ) -> tuple[list[ChildInfo], list[tuple[str, str, int, int]]]:
+        """Collect the members of ``node`` and its instance-table layout entries.
 
-        Children of an arrayed container are visited at ``current_idx=0``, so each
-        child class is emitted once regardless of array size. Signals have no
-        descendants we care about and are collected flat.
+        Children of an arrayed node are visited once (``current_idx`` unset), so
+        array elements share their classes and instance indices. Signals have
+        no descendants we care about and are collected flat.
         """
-        if isinstance(node, AddrmapNode):
-            # The top node is never an array entry of itself.
-            if node.is_array and node != self.top_node:
-                nodes["arrays"].append(_array_info("addrmap", node))
-            nodes["addrmaps"].append(node)
-        else:
-            if node.is_array:
-                nodes["arrays"].append(_array_info("regfile", node))
-            nodes["regfiles"].append(node)
+        children: list[ChildInfo] = []
+        layout: list[tuple[str, str, int, int]] = []
         for child in node.children():
             if isinstance(child, SignalNode):
                 nodes["signals"].append(child)
+                continue
+            index = self._instance_count - index_base
+            if isinstance(child, (AddrmapNode, RegfileNode)):
+                cls, child_layout = self._collect_container(child, nodes)
+            elif isinstance(child, MemNode):
+                cls, child_layout = self._collect_mem(child, nodes)
+            elif isinstance(child, RegNode):
+                cls, child_layout = self._collect_register(child, nodes), -1
             else:
-                self._collect_nodes(child, nodes)
+                continue
+            self._class_names[child.get_path()] = cls
+            children.append(
+                {
+                    "name": self._sanitize_identifier(child.inst_name),
+                    "rdl_name": child.inst_name,
+                    "cls": cls,
+                    "offset": int(child.raw_address_offset),
+                    "index": index,
+                    "named": None if child.is_array else self._named_type_key(child),
+                    "hint": cls,
+                }
+            )
+            if self._instance_count - index_base > index:
+                suffix = "[]" * len(child.array_dimensions or ())
+                layout.append((child.inst_name, suffix, index, child_layout))
+        return children, layout
 
-    def _collect_mem(self, node: MemNode, nodes: Nodes) -> None:
-        """Record a memory window; memories without children are skipped."""
-        children = list(node.children())
-        if children:
-            nodes["mems"].append(node)
-            for child in children:
-                self._collect_nodes(child, nodes)
+    def _add_layout(self, self_indexed: bool, layout: list[tuple[str, str, int, int]]) -> int:
+        self._layouts.append((self_indexed, tuple(layout)))
+        return len(self._layouts) - 1
 
-    def _collect_register(self, node: RegNode, nodes: Nodes) -> None:
-        """Record a register, its fields, flag/enum members and structural type."""
-        # A memory's registers only type its entries; they are never attributes.
+    @staticmethod
+    def _children_key(children: list[ChildInfo]) -> tuple[object, ...]:
+        return tuple(
+            (c["name"], c["rdl_name"], c["cls"], c["offset"], c["index"], c["named"]) for c in children
+        )
+
+    def _shared_class(
+        self,
+        key: tuple[object, ...],
+        node: AddrmapNode | RegfileNode | MemNode,
+        children: list[ChildInfo],
+        layout: list[tuple[str, str, int, int]],
+        nodes: Nodes,
+    ) -> tuple[str, int]:
+        """Return the class and layout id of a container/memory type, registering it on first sight."""
+        found = self._node_types.get(key)
+        if found is not None:
+            return found
+        cls = f"{self._pybind_name_from_node(node)}_t"
+        found = cls, self._add_layout(isinstance(node, MemNode), layout)
+        self._node_types[key] = found
+        self._child_lists.append(children)
+        if isinstance(node, MemNode):
+            entries = int(node.get_property("mementries"))
+            width = int(node.get_property("memwidth"))
+            nodes["node_types"].append(
+                {
+                    "kind": "mem",
+                    "cls": cls,
+                    "node": node,
+                    "children": children,
+                    "entries": entries,
+                    "stride": int(node.size) // entries,
+                    "word_bytes": (width + 7) // 8,
+                    "width": width,
+                    "readable": node.is_sw_readable,
+                    "writable": node.is_sw_writable,
+                }
+            )
+        else:
+            kind = "addrmap" if isinstance(node, AddrmapNode) else "regfile"
+            nodes["node_types"].append({"kind": kind, "cls": cls, "node": node, "children": children})
+        return found
+
+    def _array_class(
+        self, kind: str, node: RegNode | RegfileNode | AddrmapNode | MemNode, entry: str, nodes: Nodes
+    ) -> str:
+        """Return the outermost class of an array of ``entry``, emitting one class per axis on first sight."""
+        info = _array_info(kind, node)
+        dims, strides = info["dimensions"], info["strides"]
+        key = ("array", entry, tuple(dims), tuple(strides))
+        found = self._node_types.get(key)
+        if found is not None:
+            return found[0]
+        stem = self._pybind_name_from_node(node)
+        names = [f"{stem}_inner_{level}_array_t" for level in range(len(dims) - 1)] + [f"{stem}_array_t"]
+        levels: list[ArrayLevel] = []
+        value = entry
+        for level, cls in enumerate(names):
+            axis = len(dims) - 1 - level
+            levels.append(
+                {"cls": cls, "value": value, "count": dims[axis], "stride": strides[axis], "outer": axis == 0}
+            )
+            value = cls
+        self._node_types[key] = names[-1], -1
+        nodes["node_types"].append(
+            {
+                "kind": "array",
+                "cls": names[-1],
+                "node": node,
+                "entry": entry,
+                "dimensions": dims,
+                "levels": levels,
+            }
+        )
+        return names[-1]
+
+    def _collect_container(self, node: AddrmapNode | RegfileNode, nodes: Nodes) -> tuple[str, int]:
+        """Record an addrmap/regfile (and its array shape); return its member class and layout."""
+        kind = "addrmap" if isinstance(node, AddrmapNode) else "regfile"
+        if node.is_array:
+            nodes["arrays"].append(_array_info(kind, node))
+        if isinstance(node, AddrmapNode):
+            nodes["addrmaps"].append(node)
+        else:
+            nodes["regfiles"].append(node)
+        children, layout = self._collect_children(node, nodes, self._instance_count)
+        key = (kind, node.get_property("desc"), self._children_key(children))
+        cls, layout_id = self._shared_class(key, node, children, layout, nodes)
+        if node.is_array:
+            cls = self._array_class(kind, node, cls, nodes)
+        return cls, layout_id
+
+    def _collect_mem(self, node: MemNode, nodes: Nodes) -> tuple[str, int]:
+        """Record a memory window, its own instance index and its registers."""
+        nodes["mems"].append(node)
+        if node.is_array:
+            nodes["arrays"].append(_array_info("mem", node))
+        index = self._instance_count
+        self._instance_count += 1
+        children, layout = self._collect_children(node, nodes, index)
+        geometry = (
+            node.get_property("mementries"),
+            node.get_property("memwidth"),
+            node.size,
+            node.is_sw_readable,
+            node.is_sw_writable,
+        )
+        key = ("mem", node.get_property("desc"), geometry, self._children_key(children))
+        cls, layout_id = self._shared_class(key, node, children, layout, nodes)
+        if node.is_array:
+            cls = self._array_class("mem", node, cls, nodes)
+        return cls, layout_id
+
+    def _collect_register(self, node: RegNode, nodes: Nodes) -> str:
+        """Record a register, its fields, flag/enum members and structural type; return its member class."""
+        # Register arrays inside a memory stay raw native arrays: no ArrayView.
         if node.is_array and not isinstance(node.parent, MemNode):
             info = _array_info("reg", node)
             nodes["arrays"].append(info)
@@ -845,15 +990,17 @@ class Pybind11Exporter:
             if encode_members:
                 nodes["field_encodes"][field.get_path()] = encode_members
 
-        path = node.get_path()
-        self._register_indices[path] = len(nodes["regs"]) - 1
+        self._instance_count += 1
         key = self._register_key(node, nodes)
         canonical = self._register_types.get(key)
         if canonical is None:
             canonical = node
             self._register_types[key] = node
             nodes["reg_types"].append(node)
-        self._register_type_names[path] = self._pybind_name_from_node(canonical)
+        cls = f"{self._pybind_name_from_node(canonical)}_t"
+        if node.is_array:
+            cls = self._array_class("reg", node, cls, nodes)
+        return cls
 
     @staticmethod
     def _field_encode_pairs(field: FieldNode) -> list[tuple[str, int]]:

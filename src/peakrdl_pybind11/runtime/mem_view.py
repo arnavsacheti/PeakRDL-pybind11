@@ -36,19 +36,21 @@ Wiring
 :func:`enhance_mem_class` decorates a generated mem class in-place with
 the new methods (``window``, ``iter_chunks``, ``read_into``,
 ``write_from``, ``size_bytes``, ``depth``, ``word_width``,
-``base_address``, ``__array__``). It also rewrites ``__getitem__`` /
-``__setitem__`` so that slice access returns ``MemView`` instances
-instead of lists. :func:`enhance_mem_instance` is the per-object
-fallback for cases where a class cannot be patched.
+``base_address``, ``__array__``, ``__iter__``), keeping any the class
+already defines (the native ``MemoryBase`` binds the geometry). It also
+rewrites ``__getitem__`` / ``__setitem__`` so that slice access returns
+``MemView`` instances instead of lists, and gates ``read_block`` /
+``write_block`` on the access policy. :func:`enhance_mem_instance` is the
+per-object fallback for cases where a class cannot be patched.
 
-The module registers :func:`attach_mem_view` with Unit 1's
-``register_register_enhancement`` seam so every generated mem class is
-wrapped automatically when ``apply_register_enhancements`` runs. The
-hook detects mem-shaped classes by structural attributes
-(``mementries`` / ``memwidth``) or by the ``"is_mem"`` metadata key
-exporter pipelines can stamp; non-mem classes are left untouched. The
-wiring is best-effort and silently skipped when the registry seam is
-not present (this unit is importable in isolation).
+Generated native modules enhance each of their memory classes at import.
+The module also registers :func:`attach_mem_view` with Unit 1's
+``register_register_enhancement`` seam for mem-shaped classes routed
+through ``apply_register_enhancements``; it detects them by structural
+attributes (``mementries`` / ``memwidth``) or by the ``"is_mem"``
+metadata key, and leaves other classes untouched. That wiring is skipped
+when the registry seam is not present (this unit is importable in
+isolation).
 """
 
 from __future__ import annotations
@@ -791,6 +793,22 @@ def _mem_array(self: Any, dtype: Any = None, copy: bool | None = None) -> NDArra
     return snap.astype(np.dtype(dtype), copy=False)
 
 
+def _mem_iter(self: Any) -> Iterator[int]:
+    """Yield every word in order, one bus read each (``list(mem)``)."""
+    for index in range(_depth(self)):
+        yield _get_word(self, index)
+
+
+def _gated(method: Any, check: Any) -> Any:
+    """Wrap a bulk accessor so the access policy is checked before the bus call."""
+
+    def gated(self: Any, *args: Any, **kwargs: Any) -> Any:
+        check(self)
+        return method(self, *args, **kwargs)
+
+    return gated
+
+
 def _mem_getitem(orig_getitem: Any) -> Any:
     """Wrap an existing ``__getitem__`` so slices return ``MemView`` and
     int access returns a plain word value (not the underlying entry).
@@ -859,6 +877,7 @@ def _grafts() -> dict[str, Any]:
         "read_bytes": _mem_read_bytes,
         "write_bytes": _mem_write_bytes,
         "__array__": _mem_array,
+        "__iter__": _mem_iter,
     }
 
 
@@ -871,13 +890,18 @@ def enhance_mem_class(cls: type) -> type:
         return cls
     grafts = _grafts()
     for name, value in grafts.items():
-        # Don't clobber a property/method that the class already defines
-        # with a richer implementation; only shim what's missing.
-        if name in cls.__dict__:
+        # Don't clobber a property/method the class (or a base, such as the
+        # native ``MemoryBase``) already defines; only shim what's missing.
+        if hasattr(cls, name):
             continue
         setattr(cls, name, value)
+    # Bulk accessors honour the access policy like every other entry point.
+    for name, check in (("read_block", _check_mem_readable), ("write_block", _check_mem_writable)):
+        method = getattr(cls, name, None)
+        if callable(method):
+            setattr(cls, name, _gated(method, check))
     # Always rewrite getitem/setitem -- the existing ones return entry
-    # objects / lists, but we want slice handling to produce MemView.
+    # objects / native words, but we want slice handling to produce MemView.
     orig_getitem = getattr(cls, "__getitem__", None)
     if orig_getitem is not None:
         cls.__getitem__ = _mem_getitem(orig_getitem)  # type: ignore[method-assign]
@@ -910,14 +934,13 @@ def enhance_mem_instance(mem: Any) -> Any:
 # ---------------------------------------------------------------------------
 # Mem-class detection + register-enhancement hook.
 #
-# Unit 1's ``apply_register_enhancements`` fires for every generated
-# *register* class; the generated mem classes flow through the same seam
-# (the template feeds them into ``_REGISTER_FIELDS``). The hook below
-# filters down to mem-shaped classes by structural attributes
-# (``mementries`` / ``memwidth``, set on every generated mem) plus an
-# explicit ``"is_mem"`` metadata key that exporter pipelines can stamp
-# when class shape alone is ambiguous (e.g. test fixtures). Non-mem
-# classes are left untouched.
+# Generated native modules call :func:`enhance_mem_class` on each of their
+# memory classes directly (``templates/runtime.py.jinja``). The hook below
+# covers mem-shaped classes that other pipelines route through Unit 1's
+# register seam: it filters by structural attributes (``mementries`` /
+# ``memwidth``) plus an explicit ``"is_mem"`` metadata key for classes
+# whose shape alone is ambiguous (e.g. test fixtures). Non-mem classes are
+# left untouched.
 # ---------------------------------------------------------------------------
 
 
@@ -957,11 +980,11 @@ def attach_mem_view(cls: type, metadata: dict[str, Any] | None = None) -> None:
 # Optional registry wiring (Unit 1's seam).
 #
 # When the registry seam is present we register ``attach_mem_view`` as a
-# register enhancement so every generated mem class is wrapped
-# automatically the first time ``apply_register_enhancements`` runs in
-# the per-SoC ``runtime.py``. When the seam isn't importable (this unit
-# can be loaded in isolation, e.g. unit tests), the import quietly fails
-# and callers can still apply :func:`enhance_mem_class` explicitly.
+# register enhancement, so a mem-shaped class passed to
+# ``apply_register_enhancements`` is wrapped too. When the seam isn't
+# importable (this unit can be loaded in isolation, e.g. unit tests), the
+# import quietly fails and callers can still apply :func:`enhance_mem_class`
+# explicitly.
 # ---------------------------------------------------------------------------
 
 try:  # pragma: no cover - depends on Unit 1 landing order

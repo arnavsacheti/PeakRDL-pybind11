@@ -757,22 +757,27 @@ protected:
 };
 
 /**
- * Base class for address maps and register files
+ * Base class for address maps, register files, memories and arrays
  *
  * Same construction model as RegisterBase: parent passes ``base_offset``,
  * the node stores its own ``relative_offset`` and recomputes ``offset_``
- * on every ``set_offset()``.
+ * on every ``set_offset()``. Generated container classes are shared by
+ * every structurally identical instance, so the parent also supplies the
+ * instance name and ``index_base``: the instance-table index of the first
+ * register or memory below this node. Members add their fixed offset to it.
  */
 class NodeBase {
 public:
-    NodeBase(const std::string& name, uint64_t base_offset, uint64_t relative_offset = 0)
+    NodeBase(const std::string& name, uint64_t base_offset, uint64_t relative_offset = 0,
+             size_t index_base = 0)
         : name_(name), offset_(base_offset + relative_offset),
-          relative_offset_(relative_offset), master_(nullptr) {}
+          relative_offset_(relative_offset), index_base_(index_base), master_(nullptr) {}
 
     virtual ~NodeBase() = default;
 
     const std::string& name() const { return name_; }
     uint64_t offset() const { return offset_; }
+    size_t index_base() const { return index_base_; }
 
     virtual void set_master(Master* master) {
         master_ = master;
@@ -800,129 +805,112 @@ protected:
     std::string name_;
     uint64_t offset_;
     uint64_t relative_offset_;
+    size_t index_base_;
     Master* master_;
 };
 
 /**
- * Base class for memory arrays
- * Provides list-like interface for accessing memory entries
+ * Base class for memory windows: ``num_entries`` words of ``word_width``
+ * bits, ``stride`` bytes apart, accessed ``word_bytes`` at a time.
  *
- * ``set_offset()`` updates each entry **in place** via the entry's own
- * ``set_offset()``. Entries are not destroyed/reassigned, so any pybind11
- * reference handed out via ``reference_internal`` (and any cached state
- * on the entry: master, in_context, cached_value) remains valid.
+ * Words are addressed on demand from the current ``offset_``; no per-word
+ * object exists, so construction is O(1) in the memory depth and
+ * ``set_offset()`` relocates every word at once. Registers declared inside
+ * the memory are members of the generated subclass. ``index_base_`` is the
+ * memory's own instance-table index.
+ *
+ * Writes join an open cross-register ``Transaction`` like register writes;
+ * reads always go to the master. Access policy (``sw``) is reported through
+ * ``is_readable()`` / ``is_writable()`` and enforced by the Python layer.
  */
-template<typename EntryType>
 class MemoryBase : public NodeBase {
 public:
     MemoryBase(const std::string& name, uint64_t base_offset, uint64_t relative_offset,
-               size_t num_entries, size_t entry_size, const std::string& entry_name,
-               uint64_t entry_offset, size_t metadata_index)
-        : NodeBase(name, base_offset, relative_offset),
-          num_entries_(num_entries), entry_size_(entry_size) {
-        // Pre-allocate all entries with the correct per-slot base offset.
-        entries_.reserve(num_entries);
-        for (size_t i = 0; i < num_entries; ++i) {
-            entries_.emplace_back(entry_name, offset_ + i * entry_size, entry_offset, metadata_index);
-        }
-    }
+               size_t index_base, size_t num_entries, uint64_t stride, size_t word_bytes,
+               size_t word_width, bool readable, bool writable)
+        : NodeBase(name, base_offset, relative_offset, index_base),
+          num_entries_(num_entries), stride_(stride), word_bytes_(word_bytes),
+          word_width_(word_width), readable_(readable), writable_(writable) {}
 
-    virtual ~MemoryBase() = default;
-
-    void set_master(Master* master) override {
-        NodeBase::set_master(master);
-        for (auto& entry : entries_) {
-            entry.set_master(master);
-        }
-    }
-
-    void set_offset(uint64_t base_offset) override {
-        NodeBase::set_offset(base_offset);
-        for (size_t i = 0; i < entries_.size(); ++i) {
-            entries_[i].set_offset(offset_ + i * entry_size_);
-        }
-    }
-
-    /**
-     * Get entry at specific index
-     */
-    EntryType& operator[](size_t index) {
-        if (index >= num_entries_) {
-            throw std::out_of_range("Memory index out of range: " + std::to_string(index));
-        }
-        return entries_[index];
-    }
-
-    const EntryType& operator[](size_t index) const {
-        if (index >= num_entries_) {
-            throw std::out_of_range("Memory index out of range: " + std::to_string(index));
-        }
-        return entries_[index];
-    }
-
-    /**
-     * Get number of entries
-     */
     size_t size() const { return num_entries_; }
+    uint64_t stride() const { return stride_; }
+    size_t word_bytes() const { return word_bytes_; }
+    size_t word_width() const { return word_width_; }
+    uint64_t size_bytes() const { return num_entries_ * stride_; }
+    bool is_readable() const { return readable_; }
+    bool is_writable() const { return writable_; }
+    uint64_t word_mask() const {
+        return word_width_ >= 64 ? ~uint64_t(0) : (uint64_t(1) << word_width_) - 1;
+    }
 
     /**
-     * Batched read of ``count`` consecutive entries starting at ``start``.
-     *
-     * Builds one ``AccessOp`` vector and dispatches a single
-     * ``master_->read_many`` call, collapsing what would otherwise be
-     * ``count`` Python<->C++ boundary crossings (one per ``mem[i].read()``)
-     * into one.
+     * Resolve a Python-style index (negative counts from the end).
+     */
+    size_t index(int64_t index) const {
+        int64_t resolved = index < 0 ? index + static_cast<int64_t>(num_entries_) : index;
+        if (resolved < 0 || static_cast<uint64_t>(resolved) >= num_entries_) {
+            throw std::out_of_range("Memory '" + name_ + "' index " + std::to_string(index)
+                                    + " out of range for " + std::to_string(num_entries_) + " words");
+        }
+        return static_cast<size_t>(resolved);
+    }
+
+    uint64_t read_word(size_t index) {
+        return master()->read(offset_ + index * stride_, word_bytes_);
+    }
+
+    void write_word(size_t index, uint64_t value) {
+        Master* bus = master();
+        if (Transaction* tx = bus->active_transaction()) {
+            tx->queue_write(offset_ + index * stride_, value, word_bytes_);
+        } else {
+            bus->write(offset_ + index * stride_, value, word_bytes_);
+        }
+    }
+
+    /**
+     * Batched read of ``count`` consecutive words starting at ``start``:
+     * one ``master_->read_many`` call.
      */
     std::vector<uint64_t> read_block(size_t start, size_t count) {
-        if (start + count > num_entries_ || start + count < start) {
-            throw std::out_of_range(
-                "Memory read_block out of range: start=" + std::to_string(start)
-                + " count=" + std::to_string(count)
-                + " size=" + std::to_string(num_entries_));
-        }
-        if (!master_) {
-            throw std::runtime_error("No master attached to memory: " + name_);
+        check_range(start, count, "read_block");
+        if (count == 0) {
+            return {};
         }
         std::vector<AccessOp> ops;
         ops.reserve(count);
         for (size_t i = 0; i < count; ++i) {
-            const auto& entry = entries_[start + i];
-            ops.push_back({entry.offset(), 0, entry.width()});
+            ops.push_back({offset_ + (start + i) * stride_, 0, word_bytes_});
         }
-        return master_->read_many(ops);
+        return master()->read_many(ops);
     }
 
     /**
-     * Batched write of ``values`` to ``values.size()`` consecutive entries
-     * starting at ``start``. Single ``master_->write_many`` call.
+     * Batched write of ``values`` to consecutive words starting at ``start``:
+     * one ``master_->write_many`` call, or queued in an open transaction.
      */
     void write_block(size_t start, const std::vector<uint64_t>& values) {
         size_t count = values.size();
-        if (start + count > num_entries_ || start + count < start) {
-            throw std::out_of_range(
-                "Memory write_block out of range: start=" + std::to_string(start)
-                + " count=" + std::to_string(count)
-                + " size=" + std::to_string(num_entries_));
+        check_range(start, count, "write_block");
+        if (count == 0) {
+            return;
         }
-        if (!master_) {
-            throw std::runtime_error("No master attached to memory: " + name_);
-        }
+        Master* bus = master();
+        Transaction* tx = bus->active_transaction();
         std::vector<AccessOp> ops;
         ops.reserve(count);
         for (size_t i = 0; i < count; ++i) {
-            const auto& entry = entries_[start + i];
-            ops.push_back({entry.offset(), values[i], entry.width()});
+            uint64_t address = offset_ + (start + i) * stride_;
+            if (tx) {
+                tx->queue_write(address, values[i], word_bytes_);
+            } else {
+                ops.push_back({address, values[i], word_bytes_});
+            }
         }
-        master_->write_many(ops);
+        if (!tx) {
+            bus->write_many(ops);
+        }
     }
-
-    /**
-     * Iterator support
-     */
-    typename std::vector<EntryType>::iterator begin() { return entries_.begin(); }
-    typename std::vector<EntryType>::iterator end() { return entries_.end(); }
-    typename std::vector<EntryType>::const_iterator begin() const { return entries_.begin(); }
-    typename std::vector<EntryType>::const_iterator end() const { return entries_.end(); }
 
     /**
      * String representation
@@ -934,24 +922,43 @@ public:
         return oss.str();
     }
 
-protected:
-    std::vector<EntryType> entries_;
+private:
+    Master* master() const {
+        if (!master_) {
+            throw std::runtime_error("No master attached to memory: " + name_);
+        }
+        return master_;
+    }
+
+    void check_range(size_t start, size_t count, const char* operation) const {
+        if (start > num_entries_ || count > num_entries_ - start) {
+            throw std::out_of_range(
+                std::string("Memory ") + operation + " out of range: start=" + std::to_string(start)
+                + " count=" + std::to_string(count) + " size=" + std::to_string(num_entries_));
+        }
+    }
+
     size_t num_entries_;
-    size_t entry_size_;
+    uint64_t stride_;
+    size_t word_bytes_;
+    size_t word_width_;
+    bool readable_;
+    bool writable_;
 };
 
 /**
- * Base class for register / regfile / addrmap arrays.
+ * Base class for register / regfile / addrmap / memory arrays.
  *
  * Models the RDL ``inst[N]`` instantiation. Each entry has its own typed
- * ``read()``/``write()`` (registers) or sub-tree of children
- * (regfiles/addrmaps), so unlike :class:`MemoryBase` there are no
- * burst-style ``read_block``/``write_block`` helpers — bulk operations
- * are exposed through the Python ``ArrayView`` wrapper instead.
+ * ``read()``/``write()`` (registers), sub-tree of children
+ * (regfiles/addrmaps) or word window (memories); bulk operations are
+ * exposed through the Python ``ArrayView`` wrapper.
  *
  * The constructor pre-allocates the entries in a single vector with
- * absolute offsets ``offset_ + i * stride``. ``set_offset()`` updates
- * each entry in place (no destruction/reassignment) so pybind11
+ * absolute offsets ``offset_ + i * stride``. Every entry type takes
+ * ``(name, base_offset, relative_offset, index)``: entries are named after
+ * the array and share its instance index. ``set_offset()`` updates each
+ * entry in place (no destruction/reassignment) so pybind11
  * ``reference_internal`` handles remain valid across address-base
  * relocations.
  *
@@ -963,13 +970,12 @@ class ArrayBase : public NodeBase {
 public:
     ArrayBase(const std::string& name, uint64_t base_offset,
               uint64_t relative_offset, size_t num_entries,
-              uint64_t stride, const std::string& entry_name = "", size_t metadata_index = 0)
-        : NodeBase(name, base_offset, relative_offset),
+              uint64_t stride, const std::string& entry_name, size_t index_base)
+        : NodeBase(name, base_offset, relative_offset, index_base),
           num_entries_(num_entries), stride_(stride) {
         entries_.reserve(num_entries);
         for (size_t i = 0; i < num_entries; ++i) {
-            emplace_entry(typename std::is_base_of<RegisterBase, EntryType>::type{},
-                          entry_name, offset_ + i * stride, metadata_index);
+            entries_.emplace_back(entry_name, offset_ + i * stride, 0, index_base);
         }
     }
 
@@ -1034,15 +1040,6 @@ public:
         oss << "<Array '" << name_ << "' @ 0x" << std::hex << std::setfill('0')
             << std::setw(4) << offset_ << " [" << std::dec << num_entries_ << " entries]>";
         return oss.str();
-    }
-
-private:
-    void emplace_entry(std::true_type, const std::string& name, uint64_t base, size_t index) {
-        entries_.emplace_back(name, base, 0, index);
-    }
-
-    void emplace_entry(std::false_type, const std::string&, uint64_t base, size_t) {
-        entries_.emplace_back(base);
     }
 
 protected:

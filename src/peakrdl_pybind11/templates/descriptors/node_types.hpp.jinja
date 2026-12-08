@@ -1,0 +1,63 @@
+{# One class per structural container, memory and array type, in dependency
+   order: every member type is complete before the class that holds it.
+   Instances of a shared class differ only in what their parent passes to
+   the uniform ``(name, base_offset, relative_offset, index_base)``
+   constructor; members add their fixed relative offset and instance-index
+   offset (``index_base_ + N``).
+
+   Arrays emit one ``ArrayBase`` subclass per axis, innermost first: the
+   innermost level wraps the element class, each outer level wraps the next
+   inner one, and only the outermost (``<entry>_array_t``) carries the
+   user-facing name. Every level hands its entries the array's name and
+   instance index. #}
+{% for type in nodes.node_types %}
+{% if type.kind == "array" %}
+// Array of {{ type.entry }} ({{ type.dimensions | join("x") }}): {{ type.node.get_path() }}
+{% for level in type.levels %}
+class {{ level.cls }} : public ArrayBase<{{ level.value }}> {
+public:
+    {{ level.cls }}(const std::string& name, uint64_t base_offset, uint64_t relative_offset, size_t index_base)
+        : ArrayBase<{{ level.value }}>({{ "name" if level.outer else '""' }}, base_offset, relative_offset,
+              {{ level.count }}, {{ level.stride }}, name, index_base) {}
+};
+
+{% endfor %}
+{% else %}
+{% set base = "MemoryBase" if type.kind == "mem" else "NodeBase" %}
+// {{ {"regfile": "Regfile", "addrmap": "Addrmap", "mem": "Memory"}[type.kind] }}: {{ type.node.get_path() }}
+class {{ type.cls }} : public {{ base }} {
+public:
+    {{ type.cls }}(const std::string& name, uint64_t base_offset, uint64_t relative_offset, size_t index_base)
+{% if type.kind == "mem" %}
+        : MemoryBase(name, base_offset, relative_offset, index_base,
+              {{ type.entries }}, {{ type.stride }}, {{ type.word_bytes }}, {{ type.width }},
+              {{ "true" if type.readable else "false" }}, {{ "true" if type.writable else "false" }}) {}
+{% else %}
+        : NodeBase(name, base_offset, relative_offset, index_base) {}
+{% endif %}
+{% if type.children %}
+
+    void set_master(Master* master) override {
+        {{ base }}::set_master(master);
+        {% for child in type.children %}
+        {{ child.name }}.set_master(master);
+        {% endfor %}
+    }
+
+    void set_offset(uint64_t base_offset) override {
+        // Each child receives this node's new absolute offset and
+        // re-applies its own relative offset.
+        {{ base }}::set_offset(base_offset);
+        {% for child in type.children %}
+        {{ child.name }}.set_offset(offset_);
+        {% endfor %}
+    }
+
+    {% for child in type.children %}
+    {{ child.cls }} {{ child.name }}{"{{ child.name }}", offset_, 0x{{ "%x" | format(child.offset) }}, index_base_ + {{ child.index }}};
+    {% endfor %}
+{% endif %}
+};
+
+{% endif %}
+{% endfor %}
