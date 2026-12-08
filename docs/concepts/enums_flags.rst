@@ -12,19 +12,18 @@ self-documenting. Two surfaces cover almost every case:
 Enums via ``encode = MyEnum``
 -----------------------------
 
-The exporter emits a real :class:`enum.IntEnum` per RDL enum, namespaced under
-the owning module. Reads decode automatically; writes accept the enum, an
-``int``, or the member name (handy at the REPL).
+The exporter emits a real :class:`enum.IntEnum` per ``encode``-d field, named
+``<register path>__<field>_e`` at the top of the generated package. Reads
+decode automatically; writes accept the enum or an ``int``.
 
 .. code-block:: python
 
-   from MySoC.uart import BaudRate, Parity
+   from MySoC import chip__uart__control__baudrate_e as BaudRate
 
    soc.uart.control.baudrate.read()                    # → BaudRate.BAUD_19200
    soc.uart.control.baudrate.write(BaudRate.BAUD_115200)
    soc.uart.control.baudrate.write(2)
-   soc.uart.control.baudrate.write("BAUD_115200")
-   soc.uart.control.baudrate.choices                   # → BaudRate (the type)
+   soc.uart.control.baudrate.choices                   # → [BaudRate.BAUD_9600, ...]
 
 Out-of-range values raise on write, with the exception listing the valid
 options.

@@ -141,7 +141,8 @@ The SoC supports multiple masters, each scoped to a region.
    )
 
    # Single master for the whole SoC
-   soc = MySoC.create(master=OpenOCDMaster("localhost:6666"))
+   soc = MySoC.create()
+   soc.attach_master(OpenOCDMaster("localhost", 6666))
 
    # Per-region routing
    soc = MySoC.create()
@@ -325,7 +326,8 @@ right place to record and replay sessions.
    #   rd  @0x40001004  -> 0x00000001 (uart.status)
 
    t.save("session.json")
-   soc2 = MySoC.create(master=ReplayMaster.from_file("session.json"))
+   soc2 = MySoC.create()
+   soc2.attach_master(ReplayMaster.from_file("session.json"))
 
 ``RecordingMaster(inner, file=None)``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -379,7 +381,8 @@ ignores extras.
    from peakrdl_pybind11.masters import ReplayMaster, ReplayMismatchError
 
    replay = ReplayMaster.from_file("run.ndjson")  # strict mode
-   soc = MySoC.create(master=replay)
+   soc = MySoC.create()
+   soc.attach_master(replay)
    try:
        run_driver_sequence(soc)
    except ReplayMismatchError as exc:

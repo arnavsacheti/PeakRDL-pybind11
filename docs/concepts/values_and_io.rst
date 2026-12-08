@@ -172,19 +172,21 @@ bus read and a single bus write at exit.
 .. code-block:: python
 
    with soc.uart.control as r:
-       r.enable    = 1
-       r.baudrate  = BaudRate.BAUD_115200
+       r.enable.write(1)
+       r.baudrate.write(BaudRate.BAUD_115200)
        if r.parity.read() == Parity.NONE:
-           r.parity = Parity.EVEN
+           r.parity.write(Parity.EVEN)
    # 1 read + 1 write hits the bus on exit.
 
-Inside the ``with`` block, ``r.enable = 1`` is sugar for
-``r.enable.stage(1)``. Reads (``r.parity.read()``) come from the staged
-register value, not the bus, so a context with mixed reads and writes is
-still one round trip.
+Inside the ``with`` block, field writes (``r.enable.write(1)``) are staged.
+Reads (``r.parity.read()``) come from the staged register value, not the bus,
+so a context with mixed reads and writes is still one round trip. The sketch's
+attribute form (``r.enable = 1`` as sugar for ``r.enable.stage(1)``) is a
+design target (`#157 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/157>`__);
+today it raises ``AttributeError``.
 
 For the common single-RMW case, prefer ``reg.modify(**fields)``: the kwargs
-form is shorter, type-checked end to end, and reads as a single transaction
+form is shorter, checks field names at runtime, and reads as a single transaction
 at the call site. The context manager earns its keep when the staged writes
 depend on intermediate reads.
 
@@ -193,7 +195,9 @@ Attribute writes outside contexts
 
 To kill the most common footgun (``reg.enable = 1`` while expecting a bus
 transaction), bare attribute assignment on a register **outside a context
-manager** raises:
+manager** raises. Today the error is pybind11's read-only property
+``AttributeError``; the guided message below is a design target
+(`#157 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/157>`__):
 
 .. code-block:: python
 

@@ -186,7 +186,7 @@ Create and attach a master
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Every generated module exposes a ``create()`` factory. Without a master, reads
-and writes will not have anywhere to go — most workflows attach a master at
+and writes will not have anywhere to go, so attach one right after
 construction:
 
 .. code-block:: python
@@ -194,10 +194,10 @@ construction:
    import MySoC
    from peakrdl_pybind11.masters import MockMaster
 
-   soc = MySoC.create(master=MockMaster())
-
-   # Or attach later, optionally per-region:
    soc = MySoC.create()
+   soc.attach_master(MockMaster())
+
+   # Or per region:
    soc.attach_master(MockMaster(), where="peripherals.*")
 
 For multi-die systems, compose local routers through translated address windows:
@@ -264,11 +264,14 @@ Atomic multi-field update — the canonical form
 
 The most common pattern in real driver code is "set these fields, leave
 everything else alone". That is ``modify(**fields)`` — one read, one write,
-named keyword arguments type-checked against the generated stubs:
+named keyword arguments checked against the register's fields (an unknown name
+raises with a did-you-mean suggestion):
 
 .. code-block:: python
 
-   from MySoC.uart import BaudRate, Parity
+   # A field's encode enum is generated as <register path>__<field>_e
+   from MySoC import chip__uart__control__baudrate_e as BaudRate
+   from MySoC import chip__uart__control__parity_e as Parity
 
    soc.uart.control.modify(
        enable=1,
@@ -298,22 +301,23 @@ Context manager — staged writes (secondary)
 
 For sequences that build up several field changes around intermediate reads,
 the register itself can serve as a context manager. Inside the ``with`` block,
-``r.field = value`` is sugar for staging — nothing hits the bus until the
-block exits, at which point exactly one read and one write occur:
+field writes are staged and field reads come from the staged value; exactly
+one read (on entry) and one write (on exit) hit the bus:
 
 .. code-block:: python
 
    with soc.uart.control as r:
-       r.enable    = 1
-       r.baudrate  = BaudRate.BAUD_115200
+       r.enable.write(1)
+       r.baudrate.write(BaudRate.BAUD_115200)
        if r.parity.read() == Parity.NONE:
-           r.parity = Parity.EVEN
+           r.parity.write(Parity.EVEN)
    # 1 read + 1 write hit the bus on exit.
 
 This is a secondary surface. Reach for ``modify(**fields)`` first; reach for
 the context manager only when you need an intermediate ``read()`` to decide
-the next staged value. Outside the context, the same ``r.field = value``
-syntax raises, by design.
+the next staged value. Staging by attribute assignment (``r.enable = 1``) is a
+design target (`#157 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/157>`__):
+today it raises ``AttributeError`` inside and outside the context.
 
 Interrupts
 ^^^^^^^^^^

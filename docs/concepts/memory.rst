@@ -15,6 +15,17 @@ for snapshotting and diffing memory state.
 Overview
 --------
 
+.. note::
+
+   This page describes the target memory API. On generated native modules
+   the ``MemView`` surface is a design target
+   (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__):
+   ``mem[i]`` returns the entry register, and ``read_block(start, count)`` /
+   ``write_block(start, values)`` are the burst path. Data-backend memory
+   windows (:doc:`backends`) already take ``mem[i]``, ``mem[i:j]`` (NumPy
+   copies, not live views), slice assignment and ``np.asarray(mem)``, and they
+   expose ``depth`` / ``word_width``.
+
 A SystemRDL ``mem`` is a region with no fields - the unit of access is the
 word. The Python wrapper for a ``mem`` node behaves like a typed buffer:
 

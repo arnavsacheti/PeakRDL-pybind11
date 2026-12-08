@@ -15,11 +15,15 @@ aspirational, and code is catching up to it. Status values mean:
   because the construct lies outside the software register-access surface
   this exporter targets.
 
-All runtime-surface rows are ``implemented``; the only non-implemented
-rows are the two ``n/a`` entries below (``constraint`` and component
-port declarations), which are deliberate non-features rather than open
-work. Rows are organized by SystemRDL category and reference the
-conceptual docs (in ``docs/concepts/``) where applicable.
+Most runtime-surface rows are ``implemented``. The ``partial`` rows link
+the issue tracking the gap: memory views on native modules
+(`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__) and
+attribute staging inside ``with reg as r:``
+(`#157 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/157>`__). The
+two ``n/a`` entries (``constraint`` and component port declarations) are
+deliberate non-features rather than open work. Rows are organized by
+SystemRDL category and reference the conceptual docs (in ``docs/concepts/``)
+where applicable.
 
 Structural Components
 ---------------------
@@ -51,8 +55,13 @@ Structural Components
    * - ``mem``
      - ``Mem`` node; ``mem[i]``, ``mem[i:j]``, ``MemView``, ``.copy()``, ``.read()``,
        ``read_into``, buffer-protocol/``np.asarray``
-     - implemented
-     - The NumPy-aware :class:`MemView` (live slicing, ``__array__`` / ``np.asarray(mem)``, ``.copy()`` / ``.read()`` / ``read_into`` / ``window``) ships via ``runtime/mem_view.py`` (wired by ``attach_mem_view``).
+     - partial
+     - Data backend: memory windows take ``mem[i]``, ``mem[i:j]`` (NumPy copies, not live
+       views), slice assignment, ``np.asarray(mem)`` and ``read`` / ``write``. Native modules:
+       ``mem[i]`` returns the entry register and ``read_block`` / ``write_block`` burst, but the
+       :class:`MemView` in ``runtime/mem_view.py`` is never attached to generated memory
+       classes, so slices and ``np.asarray`` fail there
+       (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__).
        See :doc:`concepts/memory`.
    * - ``signal``
      - ``Signal`` node, metadata only via ``.info``
@@ -563,21 +572,31 @@ Memory regions
      - Notes
    * - ``mementries``
      - ``mem.depth``
-     - implemented
-     - ``mem.depth`` ships as a property on the generated mem class via ``runtime/mem_view.py``.
+     - partial
+     - ``mem.depth`` exists on data-backend memory windows. Native memory classes lack it
+       (``len(mem)`` works) because ``runtime/mem_view.py`` is never attached to them
+       (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__).
    * - ``memwidth``
      - ``mem.word_width``
-     - implemented
-     - ``mem.word_width`` ships as a property on the generated mem class via ``runtime/mem_view.py``.
+     - partial
+     - ``mem.word_width`` exists on data-backend memory windows only
+       (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__).
    * - ``mem`` slicing / NumPy
      - ``mem[i:j]`` returns ``MemView``; ``np.asarray(mem)``;
        ``mem.read_into(buf)``; ``mem.window(...)``
-     - implemented
-     - Slicing, ``np.asarray(mem)``, ``mem.read_into(buf)``, and the buffered ``mem.window(...)`` context manager all ship via ``runtime/mem_view.py``.
+     - partial
+     - Data backend: slices return NumPy copies, and slice assignment and ``np.asarray(mem)``
+       work; there is no live ``MemView``, ``read_into`` or ``window``. Native modules: slicing
+       raises and ``np.asarray(mem)`` yields register handles; ``read_block`` / ``write_block``
+       are the burst path
+       (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__).
    * - ``mem`` ``sw`` / ``hw`` access
      - access-mode enforcement via ``AccessError``
-     - implemented
-     - Reads from write-only mems and writes to read-only mems raise :class:`AccessError` before the bus is touched via the gates in ``runtime/mem_view.py``.
+     - partial
+     - The data backend raises :class:`AccessError` for reads of ``sw = w`` and writes of
+       ``sw = r`` memories before the bus is touched. The ``runtime/mem_view.py`` gates never
+       reach native memory classes
+       (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__).
 
 User-Defined Properties (UDPs)
 ------------------------------
@@ -627,8 +646,8 @@ These are the planned runtime surfaces, indexed for cross-reference.
      - ``.hex(group=…)`` / ``.bin(group=…, fields=…)`` / ``.table()`` ship on :class:`RegisterValue` in ``runtime/values.py``.
    * - Multi-field RMW
      - ``reg.modify(**fields)``; ``with reg as r: r.enable = 1``
-     - implemented
-     - ``reg.modify(**fields)`` and ``reg.write_fields(**fields)`` ship via ``runtime/_default_shims.py`` (``_make_write_fields`` collapses N writes to one RMW with did-you-mean diagnostics and access-mode gating).
+     - partial
+     - ``reg.modify(**fields)`` and ``reg.write_fields(**fields)`` ship via ``runtime/_default_shims.py`` (``_make_write_fields`` collapses N writes to one RMW with did-you-mean diagnostics and access-mode gating). Inside ``with reg as r:``, field writes (``r.enable.write(1)``) are staged and flushed as one write on exit; attribute assignment (``r.enable = 1``) is not implemented and raises ``AttributeError`` (`#157 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/157>`__).
    * - Skip-readback writes
      - ``reg.poke(value)``
      - implemented
@@ -638,7 +657,7 @@ These are the planned runtime surfaces, indexed for cross-reference.
      - implemented
      - ``field.bits[i]`` / ``field.bits[a:b]`` ship via ``runtime/bits.py`` (``BitsAccessor`` plus single-bit and range proxies; writes RMW the parent register).
    * - Discovery
-     - ``soc.find(addr)``, ``soc.find_by_name(...)``, ``soc.walk(kind=Reg)``,
+     - ``soc.find(addr)``, ``soc.find_by_name(...)``, ``soc.walk(kind="reg")``,
        path-string indexing
      - implemented
      - ``soc.find`` / ``soc.find_by_name`` / ``soc.walk(kind=…)`` ship via ``runtime/routing.py`` (attached to every SoC by the post-create ``attach_discovery`` hook).
@@ -665,8 +684,8 @@ These are the planned runtime surfaces, indexed for cross-reference.
    * - NumPy interop
      - ``np.asarray(mem)``, ``ArrayView.read() -> ndarray``,
        ``snap.to_dataframe()``
-     - implemented
-     - ``np.asarray(mem)`` and ``ArrayView.read() -> ndarray`` ship via ``runtime/mem_view.py`` and ``runtime/arrays.py``; ``snap.to_dataframe()`` ships via ``runtime/snapshot.py``. Phase 5 of the Tier 3 plan (issue #138) routes array entries through the dataframe with synthesized ``"soc.lut[i]"`` paths per entry.
+     - partial
+     - ``np.asarray(mem)`` works on data-backend memory windows only (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__). ``ArrayView.read() -> ndarray`` ships via ``runtime/arrays.py``; ``snap.to_dataframe()`` ships via ``runtime/snapshot.py``. Phase 5 of the Tier 3 plan (issue #138) routes array entries through the dataframe with synthesized ``"soc.lut[i]"`` paths per entry.
    * - Observation hooks
      - ``soc.observers.add_read(...)``, ``soc.observers.add_write(...)``,
        ``with soc.observe() as obs:``
