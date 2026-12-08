@@ -264,7 +264,8 @@ Atomic multi-field update — the canonical form
 
 The most common pattern in real driver code is "set these fields, leave
 everything else alone". That is ``modify(**fields)`` — one read, one write,
-named keyword arguments type-checked against the generated stubs:
+named keyword arguments checked against the register's fields (an unknown name
+raises with a did-you-mean suggestion):
 
 .. code-block:: python
 

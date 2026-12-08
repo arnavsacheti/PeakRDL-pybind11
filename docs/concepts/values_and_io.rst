@@ -186,7 +186,7 @@ design target (`#157 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/15
 today it raises ``AttributeError``.
 
 For the common single-RMW case, prefer ``reg.modify(**fields)``: the kwargs
-form is shorter, type-checked end to end, and reads as a single transaction
+form is shorter, checks field names at runtime, and reads as a single transaction
 at the call site. The context manager earns its keep when the staged writes
 depend on intermediate reads.
 

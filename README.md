@@ -69,14 +69,14 @@ For non-clearing inspection of registers with read-side effects, use `peek()`. S
 
 - **Two backends, chosen for you** — `native` (generated C++ module, typed stubs, richest runtime) and `data` (build-free `registers.npz` database, flat cost from 1k to 1M registers: ~52-55 MB RSS, ~0.1 s import, ~0.73-0.94 µs read / ~0.23-0.42 µs write on an Apple M3 Max). `--backend auto` (default) picks by design size. See [choosing a backend](docs/concepts/backends.rst).
 - **Derived signoff suites** — reset-value and access-policy checks generated from the RDL, power/security-domain and skip annotations, hardware-safe ordering, and JSON/JUnit evidence that accounts for every register and field exactly once. See [signoff](docs/concepts/signoff.rst).
-- **Hierarchy & discovery** — typed tree mirroring RDL. Navigate by attribute, by index, or by path string. `soc.find(0x4000_1004)`, `soc.walk(kind="reg")`, `soc.find_by_name("control")` (case-insensitive substring match).
-- **Atomic multi-field updates** — `modify(**fields)` is the canonical RMW; kwargs map to fields by name and are type-checked against generated `.pyi` stubs.
+- **Hierarchy & discovery** — typed tree mirroring RDL. Navigate by attribute or by array index. `soc.find(0x4000_1004)`, `soc.walk(kind="reg")`, `soc.find_by_name("control")` (case-insensitive substring match).
+- **Atomic multi-field updates** — `modify(**fields)` is the canonical RMW; kwargs map to fields by name, and an unknown name raises `AttributeError` with a did-you-mean suggestion.
 - **Interrupts as a first-class group** — `INTR_STATE`/`INTR_ENABLE`/`INTR_TEST` trios are auto-detected and exposed as `InterruptGroup` nodes with `wait()`, `clear()`, `pending()`, `enable()`, ISR-friendly iteration, and an asyncio variant. On generated native modules the binding needs the interrupts fix in [#158](https://github.com/arnavsacheti/PeakRDL-pybind11/pull/158).
 - **Memory with NumPy** — data-backend memory windows take indices, slices, slice assignment and `np.asarray`. The live `MemView` (`mem[10:20]` views, `.copy()` / `.read()` bursts, buffer protocol) is a **design target** on native modules ([#156](https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156)).
 - **Snapshots & diff** — `soc.snapshot()` for whole-SoC golden-state captures, JSON/pickle round-trip, `snap2.diff(snap1)` for change tables, `soc.restore(snap)` for replay.
 - **Jupyter widgets** — `_repr_html_` on every node renders a field table with side-effect badges, color-coded access modes, and click-to-expand source location. `node.watch(period=0.1)` produces a refreshing live monitor.
 - **Pluggable masters with tracing & replay** — Mock, OpenOCD, SSH, simulator, and a `RecordingMaster`/`ReplayMaster` pair. Transactions are reified objects you can script.
-- **Type-safe stubs** — generated `.pyi` declares enum types, field literals, and `Unpack[TypedDict]` for `modify(...)`. IDE completion is the spec; mypy/pyright catch unknown field names and out-of-range values.
+- **Type-safe stubs** — generated `.pyi` declares the `encode` enum types, field-name literals, and `Unpack[TypedDict]` keyword arguments for `write_fields(...)`, so IDE completion and mypy/pyright catch unknown field names there; value ranges are recorded as `Annotated[int, Range(...)]`.
 - **Typed values** — `RegisterValue`/`FieldValue` are immutable, hashable, picklable, JSON-serializable. Mutation goes through `.replace(**fields)` and never through assignment.
 - **Side effects loud, not silent** — `repr` shows `⚠ rclr`, `↻ singlepulse`, `✱ sticky`, `⚡ volatile`. `with soc.no_side_effects():` blocks destructive reads. `--strict-fields=false` opt-out exists for C-driver porting and emits a `DeprecationWarning` on every loose assignment.
 
@@ -278,7 +278,7 @@ soc.attach_master(MockMaster())
 v = soc.uart.control.read()
 print(v)
 
-# Atomic multi-field update — one read, one write, type-checked from .pyi
+# Atomic multi-field update — one read, one write
 soc.uart.control.modify(enable=1, baudrate=BaudRate.BAUD_115200, parity=Parity.NONE)
 
 # Stage several field writes: one read on entry, one write on exit
