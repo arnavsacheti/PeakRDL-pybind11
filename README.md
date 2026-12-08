@@ -71,7 +71,7 @@ For non-clearing inspection of registers with read-side effects, use `peek()`. S
 - **Derived signoff suites** — reset-value and access-policy checks generated from the RDL, power/security-domain and skip annotations, hardware-safe ordering, and JSON/JUnit evidence that accounts for every register and field exactly once. See [signoff](docs/concepts/signoff.rst).
 - **Hierarchy & discovery** — typed tree mirroring RDL. Navigate by attribute or by array index. `soc.find(0x4000_1004)`, `soc.walk(kind="reg")`, `soc.find_by_name("control")` (case-insensitive substring match).
 - **Atomic multi-field updates** — `modify(**fields)` is the canonical RMW; kwargs map to fields by name, and an unknown name raises `AttributeError` with a did-you-mean suggestion.
-- **Interrupts as a first-class group** — `INTR_STATE`/`INTR_ENABLE`/`INTR_TEST` trios are auto-detected and exposed as `InterruptGroup` nodes with `wait()`, `clear()`, `pending()`, `enable()`, ISR-friendly iteration, and an asyncio variant. On generated native modules the binding needs the interrupts fix in [#158](https://github.com/arnavsacheti/PeakRDL-pybind11/pull/158).
+- **Interrupts as a first-class group** — `INTR_STATE`/`INTR_ENABLE`/`INTR_TEST` trios are auto-detected and exposed as `InterruptGroup` nodes with `wait()`, `clear()`, `pending()`, `enable()`, ISR-friendly iteration, and an asyncio variant.
 - **Memory with NumPy** — data-backend memory windows take indices, slices, slice assignment and `np.asarray`. The live `MemView` (`mem[10:20]` views, `.copy()` / `.read()` bursts, buffer protocol) is a **design target** on native modules ([#156](https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156)).
 - **Snapshots & diff** — `soc.snapshot()` for whole-SoC golden-state captures, JSON/pickle round-trip, `snap2.diff(snap1)` for change tables, `soc.restore(snap)` for replay.
 - **Jupyter widgets** — `_repr_html_` on every node renders a field table with side-effect badges, color-coded access modes, and click-to-expand source location. `node.watch(period=0.1)` produces a refreshing live monitor.
@@ -116,9 +116,8 @@ def test_uart_loopback(soc):
 
 ### Interrupts
 
-Interrupt trios are detected at export time and bound as `soc.uart.interrupts` (also `soc.interrupts.uart`). On generated native modules that binding needs the interrupts fix in [#158](https://github.com/arnavsacheti/PeakRDL-pybind11/pull/158); until it is merged, `soc.uart.interrupts` is missing.
+Interrupt trios are detected at export time and bound as `soc.uart.interrupts` (also `soc.interrupts.uart`):
 
-<!-- readme-test: xfail requires the interrupts fix (#158) -->
 ```python
 soc.uart.interrupts.tx_done.wait(timeout=1.0)
 soc.uart.interrupts.tx_done.clear()
