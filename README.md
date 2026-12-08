@@ -61,7 +61,7 @@ reg.modify(enable=1)  # RMW               (1 read + 1 write)
 reg.poke(0x5)  # explicit "I know what I'm doing", same as .write()
 ```
 
-`field.read()` reads the parent register and slices. `field.write(v)` is shorthand for `reg.modify(field=v)` — one read, one write. The names are chosen so the bus cost is the obvious reading. Only the named fields change: untouched fields with a write side effect (W1C and friends) get their no-op value, and every other bit, including bits no field describes, is written back as read — the same value on both backends.
+`field.read()` reads the parent register and slices. `field.write(v)` is shorthand for `reg.modify(field=v)` — one read, one write. The names are chosen so the bus cost is the obvious reading. Only the named fields change: untouched fields with a write side effect (W1C and friends) get their no-op value, and every other bit, including bits no field describes, is written back as read — the same value on both backends. Inside a native `with reg:` block untouched bits are all written back as read, so a pending W1C flag is cleared on exit ([details](docs/concepts/values_and_io.rst)).
 
 For non-clearing inspection of registers with read-side effects, use `peek()`. Side-effect-only operations are first-class: `clear()`, `set()`, `pulse()`, `acknowledge()`.
 
@@ -253,15 +253,15 @@ from systemrdl import RDLCompiler
 
 # Compile SystemRDL
 rdl = RDLCompiler()
-rdl.compile_file("input.rdl")
+rdl.compile_file("chip.rdl")
 root = rdl.elaborate()
 
-# Export to PyBind11
+# Export to PyBind11, then `cd out && pip install .` as in the quick start
 exporter = Pybind11Exporter()
-exporter.export(root, "output_dir", soc_name="MySoC")
+exporter.export(root, "out", soc_name="MyChip")
 
 # For large designs, enable hierarchical binding splitting (recommended)
-exporter.export(root, "output_dir", soc_name="MySoC", split_by_hierarchy=True)
+exporter.export(root, "out", soc_name="MyChip", split_by_hierarchy=True)
 ```
 
 ### Using generated modules
