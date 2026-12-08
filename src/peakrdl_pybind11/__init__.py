@@ -51,7 +51,7 @@ def __getattr__(name: str) -> type:
         from .output_config import OutputConfig
 
         return OutputConfig
-    if name in ("RegisterInt", "RegisterValue"):
+    if name == "RegisterInt":
         from .int_types import RegisterInt
 
         return RegisterInt
@@ -63,10 +63,14 @@ def __getattr__(name: str) -> type:
         from .int_types import RegisterIntEnum
 
         return RegisterIntEnum
-    if name in ("FieldInt", "FieldValue"):
+    if name == "FieldInt":
         from .int_types import FieldInt
 
         return FieldInt
+    if name in ("RegisterValue", "FieldValue"):
+        from .runtime.values import FieldValue, RegisterValue
+
+        return {"RegisterValue": RegisterValue, "FieldValue": FieldValue}[name]
     if name in ("Read", "Write", "Burst"):
         from .runtime.transactions import Burst, Read, Write
 
