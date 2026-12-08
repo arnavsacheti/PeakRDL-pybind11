@@ -23,19 +23,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, cast
 
-# ---------------------------------------------------------------------------
-# Sibling-dep imports with local fallbacks (Units 1, 2 may not exist yet).
-# ---------------------------------------------------------------------------
-try:  # pragma: no cover - prefer the real Unit 2 errors when present
-    from ..errors import NotSupportedError, SideEffectError  # type: ignore[no-redef]
-except ImportError:  # pragma: no cover - fallback shim
-
-    class NotSupportedError(RuntimeError):
-        """Raised when an operation is not supported by the master/field."""
-
-    class SideEffectError(RuntimeError):
-        """Raised when a destructive read happens inside ``no_side_effects``."""
-
+from .errors import NotSupportedError, SideEffectError
 
 try:  # pragma: no cover - prefer the real Unit 1 registry when present
     from ._registry import register_field_enhancement, register_register_enhancement  # type: ignore[no-redef]

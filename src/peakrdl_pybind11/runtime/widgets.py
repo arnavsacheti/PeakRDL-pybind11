@@ -38,6 +38,7 @@ from ._registry import (
     register_post_create,
     register_register_enhancement,
 )
+from .errors import NotSupportedError
 
 # Soft import of ipywidgets. Only :func:`watch` needs it; the rest of
 # the rich-display surface (HTML repr, pretty repr, hex dumps, diff
@@ -46,24 +47,6 @@ try:  # pragma: no cover - exercised indirectly
     import ipywidgets  # type: ignore[import-not-found]
 except ImportError:  # pragma: no cover - exercised in tests via patching
     ipywidgets = None  # type: ignore[assignment]
-
-
-# ---------------------------------------------------------------------------
-# Local error type. Unit 19 owns the canonical error hierarchy; until it
-# lands we ship a minimal stub here so the public ``raise
-# NotSupportedError("...")`` contract from the API sketch is honoured.
-# ``except Exception`` (the typical user catch-all) still catches it.
-# ---------------------------------------------------------------------------
-try:  # pragma: no cover - real Unit 19 error type if available
-    from peakrdl_pybind11.errors import NotSupportedError  # type: ignore[import-not-found]
-except ImportError:  # pragma: no cover - fallback for unit isolation
-
-    class NotSupportedError(RuntimeError):
-        """Raised when the surrounding environment cannot satisfy a feature.
-
-        Replaced by the canonical ``peakrdl_pybind11.errors.NotSupportedError``
-        once Unit 19 lands.
-        """
 
 
 # ---------------------------------------------------------------------------

@@ -251,3 +251,58 @@ def test_module_docstring_references_section_19() -> None:
 
     assert errors.__doc__ is not None
     assert "§19" in errors.__doc__
+
+
+# ---------------------------------------------------------------------------
+# Import order: every entry point yields one error taxonomy
+# ---------------------------------------------------------------------------
+
+_IMPORT_ORDER_PROBE = """
+import importlib, logging, sys
+failures = []
+
+class Collect(logging.Handler):
+    def emit(self, record):
+        failures.append(record.getMessage())
+
+logging.getLogger().addHandler(Collect())
+importlib.import_module(sys.argv[1])
+from peakrdl_pybind11 import errors
+from peakrdl_pybind11.runtime import side_effects, snapshot, wait_poll, widgets
+assert not failures, failures
+assert side_effects.SideEffectError is errors.SideEffectError
+assert side_effects.NotSupportedError is errors.NotSupportedError
+assert snapshot.SideEffectError is errors.SideEffectError
+assert widgets.NotSupportedError is errors.NotSupportedError
+assert wait_poll.WaitTimeoutError is errors.WaitTimeoutError
+assert callable(getattr(wait_poll, "wait_for", None))
+"""
+
+
+@pytest.mark.parametrize("native", ["native", "no-native"])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "peakrdl_pybind11.errors",
+        "peakrdl_pybind11.runtime",
+        "peakrdl_pybind11.runtime.wait_poll",
+        "peakrdl_pybind11.datadriven",
+        "peakrdl_pybind11.signoff",
+    ],
+)
+def test_first_import_of_any_entry_point_shares_one_error_taxonomy(entry: str, native: str) -> None:
+    """``from peakrdl_pybind11.errors import X`` is the documented import path;
+    importing it (or any other entry point) first must not leave runtime units
+    half-imported or holding private copies of the error classes, or
+    ``except peakrdl_pybind11.errors.SideEffectError`` would miss real errors."""
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "PEAKRDL_PYBIND11_NO_NATIVE"}
+    if native == "no-native":
+        env["PEAKRDL_PYBIND11_NO_NATIVE"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", _IMPORT_ORDER_PROBE, entry], env=env, capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

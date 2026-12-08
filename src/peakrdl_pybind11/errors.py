@@ -20,16 +20,6 @@ from __future__ import annotations
 
 from typing import Any
 
-# Re-export the full taxonomy from the canonical home.
-from .runtime.errors import (
-    AccessError,
-    BusError,
-    NotSupportedError,
-    RoutingError,
-    SideEffectError,
-    StaleHandleError,
-)
-
 
 class PeakRDLError(Exception):
     """Base class for all PeakRDL-pybind11 typed errors.
@@ -76,6 +66,18 @@ class WaitTimeoutError(PeakRDLError, TimeoutError):
                 message += f" after {polls} reads"
         super().__init__(message)
 
+
+# Re-export the full taxonomy from the canonical home. Importing it runs the
+# runtime package, whose wait-poll unit imports ``WaitTimeoutError`` from this
+# still-initialising module, so this must follow the class definitions above.
+from .runtime.errors import (  # noqa: E402
+    AccessError,
+    BusError,
+    NotSupportedError,
+    RoutingError,
+    SideEffectError,
+    StaleHandleError,
+)
 
 __all__ = [
     "AccessError",
