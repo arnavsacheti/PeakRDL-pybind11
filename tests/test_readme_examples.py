@@ -9,7 +9,8 @@ line directly above it opts out:
 
 Blocks run in a scratch directory holding ``chip.rdl``/``input.rdl`` (the RDL
 below) and ``out_data`` (its data-backend export), with the native ``MyChip``
-package importable. Each block gets a fresh namespace whose ``soc`` is a new
+package built by :func:`tests._generated_build.build_generated_module`.
+Each block gets a fresh namespace whose ``soc`` is a new
 ``MyChip`` on a mock master, and ``test_*`` functions a block defines are called
 with that ``soc``. Lab transports (``OpenOCDMaster``, ``SSHMaster``) are swapped
 for the same mock, whose status and interrupt-state bits read as set, standing
@@ -19,17 +20,14 @@ in for hardware that answers.
 from __future__ import annotations
 
 import importlib
-import os
 import re
-import shutil
-import subprocess
-import sys
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests._generated_build import build_generated_module
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 
@@ -150,40 +148,9 @@ def _bench_master_class() -> type:
     return BenchMaster
 
 
-def _build_native(rdl: Path, out_dir: Path) -> None:
-    """Export ``rdl`` as ``MyChip`` and build it in place; skip without a toolchain."""
-    if shutil.which("cmake") is None:
-        pytest.skip("cmake is unavailable")
-    pybind11 = pytest.importorskip("pybind11")
-    from systemrdl import RDLCompiler
-
-    from peakrdl_pybind11 import Pybind11Exporter
-
-    rdlc = RDLCompiler()
-    rdlc.compile_file(str(rdl))
-    Pybind11Exporter().export(rdlc.elaborate(), str(out_dir), soc_name="MyChip", split_bindings=0)
-
-    env = dict(os.environ, pybind11_DIR=pybind11.get_cmake_dir())
-    build_dir = out_dir / "build"
-    steps = (
-        ["cmake", "-S", str(out_dir), "-B", str(build_dir), f"-DPython_EXECUTABLE={sys.executable}"],
-        ["cmake", "--build", str(build_dir), "--config", "Release"],
-    )
-    for step in steps:
-        result = subprocess.run(step, capture_output=True, text=True, env=env, timeout=900)
-        output = result.stdout + result.stderr
-        if result.returncode and "No CMAKE_CXX_COMPILER could be found" in output:
-            pytest.skip("no C++ compiler available")
-        assert result.returncode == 0, output[-4000:]
-    built = [p for p in build_dir.glob("**/_MyChip_native*") if p.is_file()]
-    assert built, "cmake produced no _MyChip_native extension"
-    for path in built:
-        shutil.copy2(path, out_dir / "MyChip" / path.name)
-
-
 @pytest.fixture(scope="module")
-def readme_workdir(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """Scratch directory with the README's inputs and the built ``MyChip`` importable."""
+def readme_workdir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Scratch directory with the README's inputs; ``MyChip`` is built and imported."""
     from systemrdl import RDLCompiler
 
     from peakrdl_pybind11.datadriven import export_datadriven
@@ -191,19 +158,11 @@ def readme_workdir(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     workdir = tmp_path_factory.mktemp("readme")
     for name in ("chip.rdl", "input.rdl"):
         (workdir / name).write_text(CHIP_RDL, encoding="utf-8")
-    native = workdir / "native"
-    _build_native(workdir / "chip.rdl", native)
+    build_generated_module(workdir, CHIP_RDL, "MyChip", split_bindings=0)
     rdlc = RDLCompiler()
     rdlc.compile_file(str(workdir / "chip.rdl"))
     export_datadriven(rdlc.elaborate(), workdir / "out_data")
-
-    sys.path.insert(0, str(native))
-    try:
-        yield workdir
-    finally:
-        sys.path.remove(str(native))
-        sys.modules.pop("MyChip", None)
-        sys.modules.pop("MyChip._MyChip_native", None)
+    return workdir
 
 
 @pytest.mark.integration
