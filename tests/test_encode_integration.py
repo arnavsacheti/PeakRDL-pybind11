@@ -8,23 +8,16 @@ then asserts that:
 * ``field.choices`` lists the enum members.
 * ``field.write(EnumMember)`` round-trips correctly.
 
-Skips automatically if cmake / pybind11 isn't available — mirrors the
-gate pattern in ``test_native_masters_integration.py``.
+Skips only if cmake / pybind11 isn't available; a failed build fails.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import os
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 # RDL with a top-level enum referenced via ``encode = baud_e;`` (the
 # syntax systemrdl actually parses — the inline ``encode = name { ... };``
@@ -48,87 +41,16 @@ addrmap encode_soc {
 """
 
 
-def _build_test_module(workdir: Path, soc_name: str = "encode_soc"):
-    """Export + build + import a tiny SoC. Returns module or None on failure."""
-    rdl_path = workdir / "encode.rdl"
-    rdl_path.write_text(ENCODE_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = workdir / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    # Mirror ``tests/runtime/test_e2e.py``: point cmake at the active
-    # virtualenv's pybind11 install and the matching Python interpreter
-    # so the build works without a system-wide pybind11 install.
-    env = os.environ.copy()
-    try:
-        import pybind11
-
-        env["pybind11_DIR"] = pybind11.get_cmake_dir()
-    except ImportError:
-        return None
-
-    if subprocess.run(
-        [
-            "cmake",
-            "-S",
-            str(output_dir),
-            "-B",
-            str(build_dir),
-            f"-DPython_EXECUTABLE={sys.executable}",
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-    ).returncode != 0:
-        return None
-    if subprocess.run(
-        ["cmake", "--build", str(build_dir), "--config", "Release"],
-        capture_output=True,
-        text=True,
-        env=env,
-    ).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(
-        soc_name, str(pkg_dir / "__init__.py")
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as exc:
-        print(f"Failed to import generated module: {exc}")
-        return None
-    return module
+@pytest.fixture(scope="module")
+def soc_module(tmp_path_factory):
+    return build_generated_module(tmp_path_factory.mktemp("encode"), ENCODE_RDL, "encode_soc")
 
 
 class TestFieldEncodeIntegration:
     """End-to-end checks for the RDL ``encode`` -> IntEnum pipeline."""
 
-    def test_encode_class_is_exported(self, tmpdir):
+    def test_encode_class_is_exported(self, soc_module):
         """The generated module exposes the per-field IntEnum class."""
-        soc_module = _build_test_module(Path(tmpdir))
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
         # Naming follows: <register-pybind-name>__<field>_e
         encode_cls_name = "encode_soc__config__baud_rate_e"
         assert hasattr(soc_module, encode_cls_name), (
@@ -149,12 +71,8 @@ class TestFieldEncodeIntegration:
         assert int(enum_cls.BAUD_115200) == 1
         assert int(enum_cls.BAUD_AUTO) == 2
 
-    def test_field_read_returns_decodable_value(self, tmpdir):
+    def test_field_read_returns_decodable_value(self, soc_module):
         """``field.read()`` produces a FieldValue whose ``.decoded()`` is the enum."""
-        soc_module = _build_test_module(Path(tmpdir))
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
         soc = soc_module.create()
         soc.attach_master(soc_module.MockMaster())
 
@@ -176,12 +94,8 @@ class TestFieldEncodeIntegration:
         assert int(decoded) == int(enum_cls.BAUD_115200)
         assert decoded.name == "BAUD_115200"
 
-    def test_field_write_accepts_enum_member(self, tmpdir):
+    def test_field_write_accepts_enum_member(self, soc_module):
         """Writing an IntEnum member is equivalent to writing its int value."""
-        soc_module = _build_test_module(Path(tmpdir))
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
         soc = soc_module.create()
         soc.attach_master(soc_module.MockMaster())
 
@@ -197,12 +111,8 @@ class TestFieldEncodeIntegration:
         assert int(decoded) == int(enum_cls.BAUD_AUTO)
         assert decoded.name == "BAUD_AUTO"
 
-    def test_field_choices_lists_enum_members(self, tmpdir):
+    def test_field_choices_lists_enum_members(self, soc_module):
         """``field.choices`` lists the IntEnum members for IDE completion."""
-        soc_module = _build_test_module(Path(tmpdir))
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
         soc = soc_module.create()
         soc.attach_master(soc_module.MockMaster())
 

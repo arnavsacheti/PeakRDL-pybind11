@@ -20,18 +20,12 @@ via ``-m "not integration"``.
 from __future__ import annotations
 
 import asyncio
-import importlib
-import os
 import pickle
-import shutil
-import subprocess
-import sys
-import tempfile
-from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests._generated_build import build_generated_module
 
 pytestmark = pytest.mark.integration
 
@@ -110,115 +104,17 @@ addrmap e2e_soc {
 # --------------------------------------------------------------------------- #
 
 
-def _have_cmake() -> bool:
-    return shutil.which("cmake") is not None
-
-
 @pytest.fixture(scope="module")
-def e2e_soc() -> Iterator[tuple[Any, Any, Any]]:
-    """Compile + cmake-build the e2e SoC, yield ``(soc, master, module)``.
+def e2e_soc(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Any, Any]:
+    """Compile + cmake-build the e2e SoC, return ``(soc, master, module)``.
 
-    The fixture skips cleanly if cmake is missing, the RDL fails to
-    compile, the export fails, or the build fails. The yielded master is
-    pre-attached via ``soc.attach_master``.
+    The returned ``MockMaster`` is pre-attached via ``soc.attach_master``.
     """
-    if not _have_cmake():
-        pytest.skip("cmake not available; skipping e2e build")
-
-    try:
-        from systemrdl import RDLCompiler
-
-        from peakrdl_pybind11.exporter import Pybind11Exporter
-    except ImportError as exc:
-        pytest.skip(f"required imports unavailable: {exc}")
-
-    out_dir = Path(tempfile.mkdtemp(prefix="e2e_soc_"))
-    rdl_path = out_dir / "e2e_soc.rdl"
-    rdl_path.write_text(_E2E_RDL)
-
-    # 1. Compile the RDL.
-    rdlc = RDLCompiler()
-    Pybind11Exporter.register_udps(rdlc)
-    rdlc.compile_file(str(rdl_path))
-    root = rdlc.elaborate()
-
-    # 2. Export.
-    Pybind11Exporter().export(
-        root, output_dir=str(out_dir), soc_name="e2e_soc", split_bindings=0
-    )
-
-    # 3. Build via cmake. ``Python_EXECUTABLE`` keeps cmake from picking up
-    #    a stray system Python whose ABI tag wouldn't match the test runner;
-    #    ``pybind11_DIR`` points cmake at the pybind11 install in the active
-    #    virtualenv.
-    env = os.environ.copy()
-    try:
-        import pybind11
-
-        env["pybind11_DIR"] = pybind11.get_cmake_dir()
-    except ImportError:
-        pytest.skip("pybind11 not installed; cannot build e2e extension")
-
-    build_dir = out_dir / "build"
-    try:
-        subprocess.run(
-            [
-                "cmake",
-                "-S",
-                str(out_dir),
-                "-B",
-                str(build_dir),
-                f"-DPython_EXECUTABLE={sys.executable}",
-            ],
-            check=True,
-            capture_output=True,
-            env=env,
-            timeout=300,
-        )
-        subprocess.run(
-            ["cmake", "--build", str(build_dir), "--config", "Release"],
-            check=True,
-            capture_output=True,
-            env=env,
-            timeout=600,
-        )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        pytest.skip(f"cmake build failed: {exc}")
-
-    # 4. Place the .so next to the package __init__ so ``import e2e_soc`` works.
-    pkg_dir = out_dir / "e2e_soc"
-    found = list(build_dir.glob("**/_e2e_soc_native*"))
-    if not found:
-        pytest.skip("native module not found after cmake build")
-    for src in found:
-        if src.is_file():
-            shutil.copy2(src, pkg_dir / src.name)
-
-    # 5. Import the freshly-built module and attach a MockMaster.
-    sys.path.insert(0, str(out_dir))
-    try:
-        module = importlib.import_module("e2e_soc")
-        soc = module.create()
-
-        if not hasattr(module, "MockMaster"):
-            pytest.skip("generated module exposes no MockMaster")
-        master = module.MockMaster()
-
-        # ``soc.attach_master`` is the canonical hook (Unit 9 wire-up). It
-        # accepts an optional ``where=`` for region-based routing.
-        if hasattr(soc, "attach_master"):
-            soc.attach_master(master)
-        elif hasattr(soc, "attach"):
-            soc.attach(master)
-        elif hasattr(soc, "set_master"):
-            soc.set_master(master)
-        else:
-            pytest.skip("no master-attach API on generated SoC")
-
-        yield soc, master, module
-    finally:
-        if str(out_dir) in sys.path:
-            sys.path.remove(str(out_dir))
+    module = build_generated_module(tmp_path_factory.mktemp("e2e"), _E2E_RDL, "e2e_soc", split_bindings=0)
+    soc = module.create()
+    master = module.MockMaster()
+    soc.attach_master(master)
+    return soc, master, module
 
 
 # --------------------------------------------------------------------------- #

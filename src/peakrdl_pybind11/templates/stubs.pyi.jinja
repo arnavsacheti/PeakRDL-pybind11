@@ -260,7 +260,7 @@ class RegisterBase:
         """Atomically write multiple fields in a single read-modify-write.
 
         Accepts ``field_name=value`` keyword arguments. Unknown field names
-        raise ``KeyError``; read-only fields raise ``PermissionError``.
+        raise ``AttributeError``; read-only fields raise ``AccessError``.
         """
         ...
 
@@ -371,7 +371,7 @@ class {{ reg | pybind_name }}_t(RegisterBase):
         """Atomically write multiple fields in a single read-modify-write.
 
         Accepts ``field_name=value`` keyword arguments. Unknown field names
-        raise ``KeyError``; read-only fields raise ``PermissionError``.
+        raise ``AttributeError``; read-only fields raise ``AccessError``.
         """
         ...
     {% else %}
@@ -379,7 +379,7 @@ class {{ reg | pybind_name }}_t(RegisterBase):
         """Atomically write multiple fields in a single read-modify-write.
 
         Accepts ``field_name=value`` keyword arguments. Unknown field names
-        raise ``KeyError``; read-only fields raise ``PermissionError``.
+        raise ``AttributeError``; read-only fields raise ``AccessError``.
         """
         ...
     {% endif %}

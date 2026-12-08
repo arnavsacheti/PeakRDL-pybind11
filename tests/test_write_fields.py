@@ -5,16 +5,12 @@ field writes into exactly 1 master read + 1 master write, regardless of N,
 and that field-name / writability validation happens at the Python boundary.
 """
 
-import importlib.util
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from peakrdl_pybind11.runtime.errors import AccessError
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 WRITE_FIELDS_RDL = """
 addrmap wf_soc {
@@ -29,56 +25,13 @@ addrmap wf_soc {
 """
 
 
-def _build_module(workdir, soc_name="wf_soc"):
-    rdl_path = Path(workdir) / "wf.rdl"
-    rdl_path.write_text(WRITE_FIELDS_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = Path(workdir) / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-    if subprocess.run(["cmake", ".."], cwd=build_dir,
-                      capture_output=True, text=True).returncode != 0:
-        return None
-    if subprocess.run(["cmake", "--build", ".", "--config", "Release"],
-                      cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(
-        soc_name, str(pkg_dir / "__init__.py")
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:
-        print(f"Failed to import generated module: {e}")
-        return None
-    return module
+@pytest.fixture(scope="module")
+def soc_module(tmp_path_factory):
+    return build_generated_module(tmp_path_factory.mktemp("write_fields"), WRITE_FIELDS_RDL, "wf_soc")
 
 
 class TestWriteFields:
-    def test_single_rmw_for_multi_field_write(self, tmpdir):
-        soc_module = _build_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_single_rmw_for_multi_field_write(self, soc_module):
         soc = soc_module.create()
 
         store = {}
@@ -106,11 +59,7 @@ class TestWriteFields:
         # +1 read for verification.
         assert int(soc.reg_multi.read()) == expected
 
-    def test_unknown_field_raises_attribute_error(self, tmpdir):
-        soc_module = _build_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_unknown_field_raises_attribute_error(self, soc_module):
         soc = soc_module.create()
         soc.attach_master(soc_module.MockMaster())
 
@@ -120,16 +69,16 @@ class TestWriteFields:
         with pytest.raises(AttributeError):
             soc.reg_multi.write_fields(field_a=1, nonexistent=2)
 
-    def test_read_only_field_raises_permission_error(self, tmpdir):
-        soc_module = _build_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_read_only_field_raises_access_error(self, soc_module):
         soc = soc_module.create()
-        soc.attach_master(soc_module.MockMaster())
+        master = soc_module.MockMaster()
+        soc.attach_master(master)
 
-        with pytest.raises(PermissionError):
-            soc.reg_multi.write_fields(ro_field=1)
+        # docs/concepts/errors.rst: a write to a read-only field raises
+        # ``AccessError("<path> is sw=r")`` before any bus traffic.
+        with pytest.raises(AccessError, match=r"reg_multi\.ro_field is sw=r"):
+            soc.reg_multi.write_fields(field_a=1, ro_field=1)
+        assert master.size == 0
 
 
 if __name__ == "__main__":

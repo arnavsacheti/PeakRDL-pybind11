@@ -5,21 +5,14 @@ Builds a tiny SoC, attaches the native ``MockMaster`` (and then the
 native ``CallbackMaster`` with Python callables), and checks that
 ``reg.write`` / ``reg.read`` round-trip correctly.
 
-Skips automatically if cmake / pybind11 isn't available.
+Skips only if cmake / pybind11 isn't available; a failed build fails.
 """
 
-import importlib.util
-import os
-import shutil
-import subprocess
-import sys
-import tempfile
-from pathlib import Path
-
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 NATIVE_RDL = """
 addrmap nm_soc {
@@ -35,59 +28,13 @@ addrmap nm_soc {
 """
 
 
-def _build_test_module(workdir, soc_name="nm_soc"):
-    """Export + build + import a tiny SoC, returning the module or None on failure."""
-    rdl_path = Path(workdir) / "nm.rdl"
-    rdl_path.write_text(NATIVE_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = Path(workdir) / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    if subprocess.run(["cmake", ".."], cwd=build_dir,
-                      capture_output=True, text=True).returncode != 0:
-        return None
-    if subprocess.run(["cmake", "--build", ".", "--config", "Release"],
-                      cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    # Import the package via its own directory.
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(
-        soc_name, str(pkg_dir / "__init__.py")
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:
-        print(f"Failed to import generated module: {e}")
-        return None
-    return module
+@pytest.fixture(scope="module")
+def soc_module(tmp_path_factory):
+    return build_generated_module(tmp_path_factory.mktemp("native_masters"), NATIVE_RDL, "nm_soc")
 
 
 class TestNativeMasters:
-    def test_native_mock_master_round_trip(self, tmpdir):
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_native_mock_master_round_trip(self, soc_module):
         soc = soc_module.create()
         # Inline temporary verifies py::keep_alive on attach_master.
         soc.attach_master(soc_module.MockMaster())
@@ -106,11 +53,7 @@ class TestNativeMasters:
         assert master.size == 0
         assert int(soc.reg_a.read()) == 0  # default after reset
 
-    def test_native_callback_master_round_trip(self, tmpdir):
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_native_callback_master_round_trip(self, soc_module):
         soc = soc_module.create()
         store = {}
         cb = soc_module.CallbackMaster(
@@ -126,6 +69,32 @@ class TestNativeMasters:
         # The store dict was populated by the C++ -> Python callback hop.
         assert set(store.keys()) == {soc.reg_a.offset, soc.reg_b.offset}
 
+    def test_chip_masters_drive_data_backend_peek(self, soc_module, tmp_path):
+        """A generated module's own masters have no ``peek`` method; the
+        data backend must still peek side-effect-free registers through them."""
+        from systemrdl import RDLCompiler
+
+        from peakrdl_pybind11 import datadriven
+
+        source = tmp_path / "nm.rdl"
+        source.write_text(NATIVE_RDL)
+        compiler = RDLCompiler()
+        compiler.compile_file(str(source))
+        database = datadriven.export_datadriven(compiler.elaborate(), tmp_path / "db")
+        store = {}
+        masters = (
+            soc_module.MockMaster(),
+            soc_module.CallbackMaster(
+                lambda addr, width: store.get(addr, 0),
+                lambda addr, value, width: store.__setitem__(addr, value),
+            ),
+        )
+        for master in masters:
+            soc = datadriven.load(database, master=master)
+            soc.reg_b.write(0xCAFE)
+            assert soc.reg_b.peek() == 0xCAFE
+            assert soc.reg_b.data.peek(raw=True) == 0xCAFE
+
 
 class TestNativeMasterBatch:
     """Exercises the batched ``read_many`` / ``write_many`` interface added
@@ -133,11 +102,7 @@ class TestNativeMasterBatch:
     the C++ <-> Python boundary, so we also assert the Python callback is
     invoked exactly once for N ops."""
 
-    def test_mock_master_batch_round_trip(self, tmpdir):
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_mock_master_batch_round_trip(self, soc_module):
         master = soc_module.MockMaster()
         ops = [
             soc_module.AccessOp(0x0, 0xAAAA, 4),
@@ -156,11 +121,7 @@ class TestNativeMasterBatch:
         values = master.read_many(read_ops)
         assert list(values) == [0xAAAA, 0xBBBB, 0xCCCC, 0]
 
-    def test_callback_master_batch_invoked_once(self, tmpdir):
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
+    def test_callback_master_batch_invoked_once(self, soc_module):
         store: dict[int, int] = {}
         write_calls = 0
         read_calls = 0
@@ -190,13 +151,9 @@ class TestNativeMasterBatch:
         assert read_calls == 1
         assert list(values) == [i + 1 for i in range(8)]
 
-    def test_callback_master_batch_falls_back_to_single_op(self, tmpdir):
+    def test_callback_master_batch_falls_back_to_single_op(self, soc_module):
         """If batch callbacks aren't set, read_many/write_many still work by
         looping the per-op callbacks."""
-        soc_module = _build_test_module(tmpdir)
-        if soc_module is None:
-            pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-
         store: dict[int, int] = {}
         cb = soc_module.CallbackMaster(
             lambda addr, width: store.get(addr, 0),

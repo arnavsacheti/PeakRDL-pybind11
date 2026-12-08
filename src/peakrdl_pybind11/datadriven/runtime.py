@@ -653,9 +653,14 @@ class Register(Node):
         if not self.is_readable:
             raise AccessError(self.path, "w" if self.is_writable else "na")
         master = self._context.require_master()
-        if self._read_guard is not None and not getattr(master, "can_peek", False):
+        if self._read_guard is None:
+            # Without a read side effect a plain read is a faithful peek, so
+            # masters with no peek seam (a generated module's own) work too.
+            value = getattr(master, "peek", master.read)(self.address, self._width_bytes)
+        elif getattr(master, "can_peek", False):
+            value = master.peek(self.address, self._width_bytes)
+        else:
             raise NotSupportedError(f"Master does not advertise non-destructive peek for {self.path}")
-        value = master.peek(self.address, self._width_bytes)
         return value if raw else self._value(value)
 
     def write(self, value: int, *, raw: bool = False) -> None:

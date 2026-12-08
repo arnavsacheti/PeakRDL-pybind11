@@ -8,19 +8,12 @@ per iteration). The bench reports the per-iteration master op counts to
 make the ~2x reduction obvious.
 """
 
-import importlib.util
-import shutil
-import subprocess
-import sys
-import tempfile
-from pathlib import Path
 from typing import Any
 
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
 
 WO_BENCH_RDL = """
 addrmap wo_bench_soc {
@@ -48,55 +41,9 @@ class _CountingMaster:
         self.store[addr] = value
 
 
-def _build_module() -> Any:  # noqa: ANN401
-    workdir = Path(tempfile.mkdtemp(prefix="wo_bench_"))
-    rdl_path = workdir / "wo.rdl"
-    rdl_path.write_text(WO_BENCH_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = workdir / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name="wo_bench_soc")
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    if subprocess.run(["cmake", ".."], cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-    if (
-        subprocess.run(
-            ["cmake", "--build", ".", "--config", "Release"], cwd=build_dir, capture_output=True, text=True
-        ).returncode
-        != 0
-    ):
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / "wo_bench_soc"
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location("wo_bench_soc", str(pkg_dir / "__init__.py"))
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["wo_bench_soc"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture(scope="module")
-def soc_module() -> Any:  # noqa: ANN401
-    mod = _build_module()
-    if mod is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
-    return mod
+def soc_module(tmp_path_factory: pytest.TempPathFactory) -> Any:  # noqa: ANN401
+    return build_generated_module(tmp_path_factory.mktemp("wo_bench"), WO_BENCH_RDL, "wo_bench_soc")
 
 
 class TestRuntimeWriteOnly:

@@ -6,19 +6,12 @@ single ``reg.write_fields(...)`` (1 RMW = 2 master ops, 1 C++ entry plus a
 small Python boundary).
 """
 
-import importlib.util
-import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
-from types import ModuleType
 
-import py
 import pytest
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
 
 BENCH_RDL = """
 addrmap wfb_soc {
@@ -33,49 +26,8 @@ addrmap wfb_soc {
 """
 
 
-def _build(workdir: py.path.local, soc_name: str = "wfb_soc") -> ModuleType | None:
-    rdl_path = Path(workdir) / "wfb.rdl"
-    rdl_path.write_text(BENCH_RDL)
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = Path(workdir) / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-    if subprocess.run(["cmake", ".."], cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-    if (
-        subprocess.run(
-            ["cmake", "--build", ".", "--config", "Release"], cwd=build_dir, capture_output=True, text=True
-        ).returncode
-        != 0
-    ):
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(soc_name, str(pkg_dir / "__init__.py"))
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_write_fields_microbench(tmpdir: py.path.local) -> None:
-    soc_module = _build(tmpdir)
-    if soc_module is None:
-        pytest.skip("Could not build benchmark module (cmake/pybind11 unavailable)")
+def test_write_fields_microbench(tmp_path: Path) -> None:
+    soc_module = build_generated_module(tmp_path, BENCH_RDL, "wfb_soc")
 
     soc = soc_module.create()
     soc.attach_master(soc_module.MockMaster())

@@ -227,6 +227,41 @@ def test_special_write_neutral_masks_and_destructive_read_safety(tmp_path: Path)
         soc.destructive.peek()
 
 
+class ReadWriteOnlyMaster:
+    """A master with no ``peek`` seam, like a generated module's own masters."""
+
+    def __init__(self) -> None:
+        self.memory: dict[int, int] = {}
+        self.reads = 0
+
+    def read(self, address: int, width: int) -> int:
+        self.reads += 1
+        return self.memory.get(address, 0)
+
+    def write(self, address: int, value: int, width: int) -> None:
+        self.memory[address] = value
+
+
+def test_peek_reads_through_masters_without_a_peek_seam(tmp_path: Path) -> None:
+    root = compile_rdl(
+        tmp_path,
+        REG + "addrmap top { r_t plain @ 0x0; reg { field { sw=r; hw=w; onread=rclr; } st[7:0]; } destructive @ 0x4; };",
+    )
+    master = ReadWriteOnlyMaster()
+    soc = create(build_database(root), master=master)  # type: ignore[arg-type]
+    master.memory[0] = 0x1234
+    value = soc.plain.peek()
+    assert isinstance(value, RegisterValue) and value == 0x1234
+    assert soc.plain.hi.peek(raw=True) == 0x12
+    # A plain read is only a faithful peek without read side effects.
+    before = master.reads
+    with pytest.raises(NotSupportedError):
+        soc.destructive.peek()
+    with pytest.raises(NotSupportedError):
+        soc.destructive.st.peek()
+    assert master.reads == before
+
+
 def test_modify_reads_only_when_safe_and_something_is_carried_over(tmp_path: Path) -> None:
     root = compile_rdl(
         tmp_path,

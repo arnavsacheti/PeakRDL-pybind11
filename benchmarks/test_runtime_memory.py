@@ -10,25 +10,18 @@ through:
      just loops single-op ``read`` -- so the saving comes from the
      outer trampoline, not the inner one).
 
-Run directly: ``python benchmarks/test_runtime_memory.py``. As a
+Run directly: ``python -m benchmarks.test_runtime_memory``. As a
 pytest test it asserts the batched form is at least as fast.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import shutil
-import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-import pytest
-from systemrdl import RDLCompiler
-
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
 
 BENCH_RDL = """
 addrmap bench_soc {
@@ -46,49 +39,8 @@ addrmap bench_soc {
 N = 1000
 
 
-def _build_module(workdir: Path, soc_name: str = "bench_soc") -> Any:  # noqa: ANN401
-    rdl_path = workdir / "bench.rdl"
-    rdl_path.write_text(BENCH_RDL)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = workdir / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    if subprocess.run(["cmake", ".."], cwd=build_dir, capture_output=True, text=True).returncode != 0:
-        return None
-    if (
-        subprocess.run(
-            ["cmake", "--build", ".", "--config", "Release"], cwd=build_dir, capture_output=True, text=True
-        ).returncode
-        != 0
-    ):
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(soc_name, str(pkg_dir / "__init__.py"))
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        return None
-    return module
+def _build_module(workdir: Path) -> Any:  # noqa: ANN401
+    return build_generated_module(workdir, BENCH_RDL, "bench_mem_soc")
 
 
 def _time_loop(fn: Any, repeats: int) -> float:  # noqa: ANN401
@@ -152,10 +104,8 @@ def _run_bench(module: Any) -> dict[str, Any]:  # noqa: ANN401
     }
 
 
-def test_read_block_microbench(tmpdir: Any) -> None:  # noqa: ANN401
-    module = _build_module(Path(str(tmpdir)))
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
+def test_read_block_microbench(tmp_path: Path) -> None:
+    module = _build_module(tmp_path)
 
     res = _run_bench(module)
     print(
@@ -173,9 +123,6 @@ def test_read_block_microbench(tmpdir: Any) -> None:  # noqa: ANN401
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         module = _build_module(Path(tmp))
-        if module is None:
-            print("Could not build module (cmake/pybind11 unavailable)")
-            sys.exit(1)
         res = _run_bench(module)
         print(
             f"[mem.read_block microbench, N={N}]\n"

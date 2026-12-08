@@ -6,28 +6,20 @@ surface (``soc.lut[i]``, ``soc.channel[i].config``, slice access,
 iteration, ``shape``/``stride``, independent per-entry writes,
 identity stability).
 
-Gated on cmake + pybind11 availability the same way
-``test_encode_integration.py`` and ``test_native_masters_integration.py``
-are: missing tooling → ``pytest.skip``. The full build takes ~6 minutes
-the first time; the module-scoped fixtures below make every test share
-a single build per RDL fixture.
+Skips only when cmake / pybind11 are missing; a failed build fails. The
+module-scoped fixtures below make every test share a single build per RDL
+fixture.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import os
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
 from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
-from systemrdl import RDLCompiler
 
-from peakrdl_pybind11 import Pybind11Exporter
+from tests._generated_build import build_generated_module
+
+pytestmark = pytest.mark.integration
 
 # Shared Hypothesis settings for the array round-trip properties below.
 # These tests use *function*-scoped fixtures wrapping a *module*-scoped
@@ -128,88 +120,19 @@ addrmap am_array_soc {
 """
 
 
-def _build_test_module(
-    workdir: Path,
-    rdl_text: str = ARRAY_RDL,
-    soc_name: str = "simple_array_soc",
-):
-    """Export + cmake build + import. Returns module or None on failure."""
-    rdl_path = workdir / f"{soc_name}.rdl"
-    rdl_path.write_text(rdl_text)
-
-    rdl = RDLCompiler()
-    rdl.compile_file(str(rdl_path))
-    root = rdl.elaborate()
-
-    output_dir = workdir / "out"
-    output_dir.mkdir()
-    Pybind11Exporter().export(root.top, str(output_dir), soc_name=soc_name)
-
-    build_dir = output_dir / "build"
-    build_dir.mkdir()
-
-    env = os.environ.copy()
-    try:
-        import pybind11
-        env["pybind11_DIR"] = pybind11.get_cmake_dir()
-    except ImportError:
-        return None
-
-    if subprocess.run(
-        [
-            "cmake",
-            "-S", str(output_dir),
-            "-B", str(build_dir),
-            f"-DPython_EXECUTABLE={sys.executable}",
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-    ).returncode != 0:
-        return None
-    if subprocess.run(
-        ["cmake", "--build", str(build_dir), "--config", "Release"],
-        capture_output=True,
-        text=True,
-        env=env,
-    ).returncode != 0:
-        return None
-
-    so_files = list(build_dir.glob("**/*.so")) + list(build_dir.glob("**/*.pyd"))
-    if not so_files:
-        return None
-    pkg_dir = output_dir / soc_name
-    pkg_dir.mkdir(exist_ok=True)
-    shutil.copy(so_files[0], pkg_dir)
-
-    sys.path.insert(0, str(output_dir))
-    spec = importlib.util.spec_from_file_location(
-        soc_name, str(pkg_dir / "__init__.py")
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[soc_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as exc:  # pragma: no cover - diagnostic only
-        print(f"Failed to import generated module: {exc}")
-        return None
-    return module
+def _build_test_module(workdir, rdl_text=ARRAY_RDL, soc_name="simple_array_soc"):
+    return build_generated_module(workdir, rdl_text, soc_name)
 
 
 @pytest.fixture(scope="module")
 def soc_module(tmp_path_factory):
     """Build the C++ module once per test module run.
 
-    Skips every dependent test when cmake/pybind11 isn't available; the
-    unit-level tests in ``test_array_codegen.py`` still pin the codegen
+    The unit-level tests in ``test_array_codegen.py`` pin the codegen
     shape without needing the build.
     """
     workdir = tmp_path_factory.mktemp("array_integration")
     module = _build_test_module(workdir)
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -226,8 +149,6 @@ def regfile_array_module(tmp_path_factory):
     """Build the regfile-array fixture C++ module once per test module run."""
     workdir = tmp_path_factory.mktemp("regfile_array_integration")
     module = _build_test_module(workdir, rdl_text=REGFILE_ARRAY_RDL, soc_name="dma_soc")
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -246,8 +167,6 @@ def mixed_array_module(tmp_path_factory):
     module = _build_test_module(
         workdir, rdl_text=MIXED_ARRAY_RDL, soc_name="mixed_array_soc"
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -265,8 +184,6 @@ def addrmap_array_module(tmp_path_factory):
     module = _build_test_module(
         workdir, rdl_text=ADDRMAP_ARRAY_RDL, soc_name="am_array_soc"
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -479,8 +396,6 @@ def multidim_module(tmp_path_factory):
     module = _build_test_module(
         workdir, rdl_text=MULTIDIM_RDL, soc_name="multidim_soc"
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
@@ -498,8 +413,6 @@ def cube_module(tmp_path_factory):
     module = _build_test_module(
         workdir, rdl_text=CUBE_RDL, soc_name="cube_soc"
     )
-    if module is None:
-        pytest.skip("Could not build test module (cmake/pybind11 unavailable)")
     return module
 
 
