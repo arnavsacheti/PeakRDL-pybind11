@@ -36,13 +36,13 @@ pytest --cov=peakrdl_pybind11 tests/
 
 ## Code Style
 
-This project follows PEP 8 style guidelines. Use ruff for linting and formatting:
+This project follows PEP 8 style guidelines. Use ruff for linting and formatting, with the same commands CI runs:
 ```bash
-# Format code
-ruff format src tests benchmarks
+# Format code (also formats the README's Python blocks)
+ruff format .
 
 # Lint code
-ruff check src tests benchmarks
+ruff check .
 
 # Type checking
 pyrefly check src/
@@ -72,10 +72,12 @@ Where things live (`src/peakrdl_pybind11/`):
 | Path | Purpose | Touch it when |
 |---|---|---|
 | `exporter.py`, `_node_model.py` | orchestration + the collected-data model | changing what gets generated |
+| `pybind11_udps.rdl` | UDP declarations CLI users pass before their RDL; mirrors `_KNOWN_UDPS` in `exporter.py` | adding a UDP |
 | `templates/` | all generated C++/Python/stub text | changing generated output shape |
 | `output_config.py`, `cli/`, `__peakrdl__.py` | `peakrdl pybind11` flags, profiles, backend auto-selection | adding an option |
 | `runtime/` | optional per-feature helpers (arrays, snapshots, interrupts, widgets, routing, ...) imported by generated code | changing user-visible behaviour of a feature |
-| `masters/` | bus transports (Mock, OpenOCD, SSH, mmap, record/replay) | adding a transport |
+| `masters/` | bus transports (Mock, OpenOCD, SSH, mmap, record/replay) and the `Native*` middleware wrappers | adding a transport |
+| `_native/` | optional prebuilt middleware extension (recording, replay, simulation, caching), built once at install, never per chip | native middleware |
 | `datadriven/` | build-free backend for very large maps | scaling work |
 | `signoff/` | derived reset/access-policy suites and evidence reports | signoff features |
 | `exporter_plugins/` | post-export hooks (feature detection -> schema) | extending the schema |
@@ -83,11 +85,14 @@ Where things live (`src/peakrdl_pybind11/`):
 Conventions (kept in line with the other PeakRDL projects):
 
 - Prefer small, focused modules; one class or one concern per file. `exporter.py` orchestrates; it does not hold data tables.
-- Functions do one thing and are named for it. Split a function that needs a comment per paragraph (the CI
-  complexity hot spots were all of that kind: `radon cc src -n D` should stay empty).
+- Functions do one thing and are named for it. Split a function that needs a comment per paragraph;
+  `radon cc src -n D` lists the functions over that bar.
 - Comments explain *why* (an invariant, a systemrdl quirk), not project history. Keep issue numbers in commits, not code.
 - Generated output is a contract: refactors must keep it byte-identical. Quick check: export a handful of RDLs from
   `tests/` and `benchmarks/rdl_files/` with the old and new tree and compare file hashes.
+- README Python blocks run in CI (`tests/test_readme_examples.py`) against a freshly built module. Keep them on the
+  real API. Precede a block with `<!-- readme-test: skip REASON -->` (or `xfail` while it waits on a fix) only
+  when the text around it labels it a design target.
 - Performance work is measured, not assumed: `python benchmarks/scaling.py --check` gates same-run ratios.
 
 Debugging tips: inspect the generated package first (`out/<soc>/__init__.py`, `*_descriptors.hpp`, `schema.json`);
