@@ -57,6 +57,9 @@ jobs:
           CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-*"
           CIBW_SKIP: ${{ matrix.skip }}
           CIBW_ARCHS: native
+          # The musllinux interpreters' sysconfig CFLAGS include -g; -g0 keeps
+          # debug info (about 1 MB per wheel) out of the shipped extension.
+          CIBW_ENVIRONMENT_LINUX: CFLAGS="-g0"
           CIBW_TEST_COMMAND: python -c "from peakrdl_pybind11.masters import native_available; assert native_available()"
       - uses: actions/upload-artifact@v4
         with:
