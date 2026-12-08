@@ -575,36 +575,31 @@ class TestAliases:
 
 
 class TestInterrupts:
-    @pytest.mark.xfail(
-        strict=False,
-        reason="soc.uart.interrupts not bindable to pybind11 regfile class — Unit 5 wire-up",
-    )
-    def test_interrupt_group_exists(self, e2e_soc: tuple[Any, Any, Any]) -> None:
-        soc, _master, _module = e2e_soc
-        assert hasattr(soc.uart, "interrupts")
-        assert soc.uart.interrupts.tx_done.is_pending() in (True, False)
+    """Detected trios bind on a really built module (state @0x1020, enable @0x1024, test @0x1028)."""
 
-    @pytest.mark.xfail(strict=False, reason="InterruptSource.enable() not bound on generated tree")
-    def test_interrupt_enable(self, e2e_soc: tuple[Any, Any, Any]) -> None:
-        soc, _master, _module = e2e_soc
-        soc.uart.interrupts.tx_done.enable()
+    def test_detected_group_binds_on_generated_module(self, e2e_soc: tuple[Any, Any, Any]) -> None:
+        soc, _master, module = e2e_soc
+        # pybind11 reports the native extension as the SoC class's module;
+        # ``interrupts_detected.py`` sits beside it in the generated package.
+        assert type(soc).__module__ == f"{module.__name__}._{module.__name__}_native"
+        assert soc.interrupts.uart is soc.uart.interrupts
+        assert sorted(soc.uart.interrupts.names) == ["por_flag", "rx_overflow", "tx_done"]
 
-    @pytest.mark.xfail(strict=False, reason="InterruptSource.fire() not bound on generated tree")
-    def test_interrupt_fire(self, e2e_soc: tuple[Any, Any, Any]) -> None:
-        soc, _master, _module = e2e_soc
-        soc.uart.interrupts.tx_done.fire()
-
-    @pytest.mark.xfail(strict=False, reason="InterruptSource.clear() not bound on generated tree")
-    def test_interrupt_clear(self, e2e_soc: tuple[Any, Any, Any]) -> None:
-        soc, _master, _module = e2e_soc
-        soc.uart.interrupts.tx_done.clear()
-
-    @pytest.mark.xfail(strict=False, reason="InterruptGroup.pending()/clear_all() not bound")
-    def test_interrupt_group_ops(self, e2e_soc: tuple[Any, Any, Any]) -> None:
-        soc, _master, _module = e2e_soc
-        pending = soc.uart.interrupts.pending()
-        assert isinstance(pending, frozenset)
-        soc.uart.interrupts.clear_all()
+    def test_sources_drive_partner_registers(self, e2e_soc: tuple[Any, Any, Any]) -> None:
+        soc, master, _module = e2e_soc
+        master.reset()
+        uart = soc.uart.interrupts
+        assert not uart.tx_done.is_pending()
+        master.write(0x1020, 0b010, 4)  # hardware raises tx_done
+        assert uart.tx_done.is_pending()
+        assert {source.name for source in uart.pending()} == {"tx_done"}
+        assert {source.name for source in soc.interrupts.pending()} == {"tx_done"}
+        uart.tx_done.enable()
+        assert master.read(0x1024, 4) == 0b010
+        uart.tx_done.fire()
+        assert master.read(0x1028, 4) == 0b010
+        uart.disable_all()
+        assert master.read(0x1024, 4) == 0
 
 
 # --------------------------------------------------------------------------- #
