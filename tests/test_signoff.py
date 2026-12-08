@@ -553,3 +553,168 @@ def test_memories_are_explicit_unchecked_windows_in_reports(tmp_path: Path) -> N
     result.memories.statuses = np.empty(0, dtype=np.uint8)
     with pytest.raises(AccountingError, match="memory"):
         result.assert_accounting()
+
+
+GOLDEN = Path(__file__).parent / "data" / "signoff_golden"
+GOLDEN_RDL = REG + """
+regfile block_t { r_t a; r_t b; };
+mem m_t { memwidth=32; mementries=16; sw=rw; };
+addrmap top {
+    block_t blk[2][2] @ 0x0;
+    r_t regs[4] @ 0x40;
+    r_t dma @ 0x60; dma->signoff_skip = "starts DMA & changes <state> \\"now\\"";
+    reg { field { sw=r; hw=w; onread=rclr; reset=0xff; } alarm[7:0]; field { sw=rw; hw=r; } nores[15:8]; } status @ 0x64;
+    reg { field { sw=w; hw=r; reset=0; } cmd[7:0]; field { sw=rw; hw=r; } nores[15:8]; } loose[2] @ 0x68;
+    external m_t ram @ 0x1000;
+};
+"""
+
+
+def golden_result(tmp_path):
+    """Passed, failed (2-D array and 1-D array), skipped, unchecked and memory evidence."""
+    db = compile_db(tmp_path, GOLDEN_RDL)
+    result = run(db, PolicySimulator(db, state={0x48: 0x712, 0xC: 0x75B}))
+    result.created = "2026-01-01T00:00:00+00:00"
+    result.revision = {
+        "sources": {"chip.rdl": "0" * 64},
+        "git_revision": None,
+        "git_revision_basis": "unavailable",
+        "tool_version": "golden",
+        "database_sha256": "1" * 64,
+    }
+    return result
+
+
+def expand_ranges(results):
+    """Rebuild the full-detail record list from listed records and register ranges."""
+    records = []
+    for entry in results:
+        if entry["kind"] != "register_range":
+            records.append(entry)
+            continue
+        parts = entry["path"].split("[*]")
+        for linear in range(entry["start"], entry["stop"]):
+            indices = [int(i) for i in np.unravel_index(linear, entry["dimensions"])] if entry["dimensions"] else []
+            path = parts[0] + "".join(f"[{i}]{part}" for i, part in zip(indices, parts[1:]))
+            address = entry["address"] + sum(i * s for i, s in zip(indices, entry["strides"]))
+            records.append({"kind": "register", "path": path, "address": address, "status": entry["status"], "reason": entry["reason"]})
+            for field in entry["fields"]:
+                records.append({
+                    "kind": "field", "path": f"{path}.{field['name']}", "address": address,
+                    **{key: field[key] for key in ("lsb", "width", "status", "reason", "checks")},
+                })
+    return records
+
+
+def test_default_reports_are_byte_identical_to_the_established_format(tmp_path):
+    json_path, xml_path = golden_result(tmp_path).write_reports(tmp_path / "evidence")
+    assert json_path.read_text(encoding="utf-8") == (GOLDEN / "signoff.json").read_text(encoding="utf-8")
+    assert xml_path.read_text(encoding="utf-8") == (GOLDEN / "signoff.xml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("detail,listed", [("failures", {"failed", "skipped", "unchecked"}), ("summary", {"failed"})])
+def test_compact_reports_account_for_every_instance_exactly_once(tmp_path, detail, listed):
+    result = golden_result(tmp_path)
+    full = json.loads(result.write_reports(tmp_path / "full")[0].read_text())
+    json_path, xml_path = result.write_reports(tmp_path / detail, detail=detail)
+    evidence = json.loads(json_path.read_text())
+    assert evidence["evidence_detail"] == detail
+    assert evidence["coverage"] == full["coverage"]
+    ranges = [r for r in evidence["results"] if r["kind"] == "register_range"]
+    assert ranges and all(r["status"] not in listed for r in ranges)
+    listed_registers = [r for r in evidence["results"] if r["kind"] == "register"]
+    assert {r["status"] for r in listed_registers} <= listed
+    # Failure details (expected/observed/phase) are never folded into a range.
+    failed = [r for r in evidence["results"] if r["kind"] == "field" and r["status"] == "failed"]
+    assert {r["path"] for r in failed} == {"top.regs[2].lo", "top.blk[0][1].b.lo"}
+    assert all("observed" in r["checks"]["reset"] for r in failed)
+    for kind in ("registers", "fields"):
+        accounting = evidence["accounting"][kind]
+        assert accounting["listed"] + accounting["ranged"] == accounting["total"] == full["coverage"][kind]["total"]
+    assert evidence["accounting"]["registers"]["ranged"] == sum(r["count"] for r in ranges)
+    expanded = expand_ranges(evidence["results"])
+    assert sorted(map(json.dumps, expanded)) == sorted(map(json.dumps, full["results"]))
+    assert len({r["path"] for r in expanded}) == len(expanded)
+    junit = ET.parse(xml_path).getroot()
+    assert junit.attrib["tests"] == str(sum(c["total"] for c in full["coverage"].values()))
+    cases = junit.findall("testcase")
+    assert len(cases) == len(evidence["results"])
+    xml_ranges = [
+        json.loads(case.find("properties/property[@name='range']").attrib["value"])
+        for case in cases if case.attrib["classname"] == "register_range"
+    ]
+    assert xml_ranges == ranges
+
+
+def test_compressed_reports_hold_the_same_evidence(tmp_path):
+    import gzip
+
+    result = golden_result(tmp_path)
+    for detail in ("full", "summary"):
+        plain = result.write_reports(tmp_path / detail, detail=detail)
+        packed = result.write_reports(tmp_path / f"{detail}_gz", detail=detail, compress=True)
+        assert [p.name for p in packed] == ["signoff.json.gz", "signoff.xml.gz"]
+        for p, z in zip(plain, packed):
+            assert gzip.decompress(z.read_bytes()).decode() == p.read_text(encoding="utf-8")
+
+
+def test_reports_escape_names_outside_rdl_identifiers(tmp_path):
+    db = compile_db(tmp_path, REG + "addrmap top { r_t odd_name[2]; r_t plain; };")
+    db.strings[db.strings.index("odd_name")] = "odd\"&<'%name"
+    result = run(db, PolicySimulator(db, state={0x4: 0x755}))
+    expected = {r["path"] for r in result.records()}
+    assert 'top.odd"&<\'%name[1].lo' in expected
+    for detail in ("full", "summary"):
+        json_path, xml_path = result.write_reports(tmp_path / detail, detail=detail)
+        evidence = json.loads(json_path.read_text())
+        assert {r["path"] for r in expand_ranges(evidence["results"])} == expected
+        names = {case.attrib["name"] for case in ET.parse(xml_path).getroot().findall("testcase")}
+        assert 'top.odd"&<\'%name[1].lo' in names
+
+
+def test_cli_evidence_detail_and_compression(tmp_path, capsys):
+    import gzip
+
+    db = compile_db(tmp_path, REG + "addrmap top { r_t regs[64]; };")
+    output = tmp_path / "compact"
+    assert main(["--db", str(db.save(tmp_path / "db")), "-o", str(output), "--evidence-detail", "summary", "--compress"]) == 0
+    evidence = json.loads(gzip.decompress((output / "signoff.json.gz").read_bytes()))
+    assert [r["kind"] for r in evidence["results"]] == ["register_range"]
+    assert evidence["results"][0]["count"] == 64
+    assert evidence["accounting"]["fields"] == {"listed": 0, "ranged": 128, "total": 128}
+    ET.fromstring(gzip.decompress((output / "signoff.xml.gz").read_bytes()))
+
+
+def per_record_reports(result):
+    """The 0.9.2 writer: serialize every records() entry on its own."""
+    from xml.sax.saxutils import escape, quoteattr
+
+    js = [json.dumps(record, separators=(",", ":")) for record in result.records()]
+    xml = []
+    for record in result.records():
+        status, reason = record["status"], str(record["reason"])
+        text = (
+            f"<testcase classname={quoteattr(str(record['kind']))} name={quoteattr(str(record['path']))}>"
+            f'<properties><property name="absolute_address" value="{record["address"]:#x}"/>'
+            f'<property name="status" value={quoteattr(str(status))}/></properties>'
+        )
+        if status == "failed":
+            text += f"<failure message={quoteattr(reason)}>{escape(json.dumps(record))}</failure>"
+        elif status in ("skipped", "unchecked"):
+            text += f"<skipped type={quoteattr(str(status))} message={quoteattr(reason)}/>"
+        xml.append(text + "</testcase>")
+    return ",".join(js), "".join(xml)
+
+
+def test_shared_record_serialization_matches_per_record_output(tmp_path):
+    db = compile_db(tmp_path, REG + "regfile pair_t { r_t a; r_t b; }; addrmap top { pair_t p[3][2]; r_t one; };")
+
+    class BrokenTransport(RawTransport):
+        def read_many(self, ops):
+            raise OSError('link 100% <down> & "gone"')
+
+    for result in (run(db, BrokenTransport(PolicySimulator(db))), golden_result(tmp_path)):
+        json_path, xml_path = result.write_reports(tmp_path / "evidence")
+        records, cases = per_record_reports(result)
+        assert json_path.read_text().split(',"results":[', 1)[1] == records + "]}\n"
+        assert xml_path.read_text().split("</properties>", 1)[1] == cases + "</testsuite>\n"

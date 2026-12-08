@@ -209,6 +209,17 @@ class SignoffAdapter:
 
     def _iter_nodes(self, wanted: int) -> Iterator[tuple[str, int, int]]:
         database = self.database
+        found: dict[int, bool] = {}
+
+        def contains(type_id: int) -> bool:
+            # Never expand array instances of subtrees without a wanted node.
+            if type_id not in found:
+                kind = int(database.types[type_id]["kind"])
+                found[type_id] = kind == wanted or (
+                    kind not in (REGISTER, FIELD)
+                    and any(contains(int(edge["type"])) for edge in database.child_rows(type_id))
+                )
+            return found[type_id]
 
         def walk(type_id: int, path: str, address: int) -> Iterator[tuple[str, int, int]]:
             kind = int(database.types[type_id]["kind"])
@@ -219,6 +230,8 @@ class SignoffAdapter:
             if kind == FIELD:
                 return
             for edge in database.child_rows(type_id):
+                if not contains(int(edge["type"])):
+                    continue
                 name = f"{path}.{database.strings[int(edge['name'])]}"
                 dimensions = database.dimensions(edge)
                 child_address = address + int(edge["offset"])

@@ -12,6 +12,7 @@ from typing import cast
 
 from ..datadriven import build_database, load_database
 from .adapter import Master
+from .evidence import DETAILS
 from .simulator import PolicySimulator
 from .suite import RunConfig, run
 from .udps import register_udps
@@ -48,6 +49,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--security-domain", action="append", default=[], help="Enable this security domain")
     parser.add_argument("--batch-size", type=int, default=65536)
+    parser.add_argument(
+        "--evidence-detail",
+        choices=DETAILS,
+        default="full",
+        help="full: every record (default); failures: non-passed records in full, passed as ranges; "
+        "summary: only failed records in full, all others as ranges",
+    )
+    parser.add_argument(
+        "--compress", action="store_true", help="Write gzip reports (signoff.json.gz/.xml.gz)"
+    )
     args = parser.parse_args(argv)
     if args.hardware and args.master == "sim":
         parser.error("--hardware requires --master module:factory, not the simulator")
@@ -87,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             batch_size=args.batch_size,
         ),
     )
-    result.write_reports(args.output_dir)
+    result.write_reports(args.output_dir, detail=args.evidence_detail, compress=args.compress)
     print(
         json.dumps(
             {"coverage": {k: asdict(v) for k, v in result.coverage.items()}, "successful": result.successful}

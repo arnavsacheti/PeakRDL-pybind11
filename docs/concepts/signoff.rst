@@ -96,8 +96,8 @@ measurements.
 Evidence and coverage
 ---------------------
 
-``signoff.json`` and ``signoff.xml`` (JUnit) contain exactly one final record
-for every register and field. Field records retain separate reset and access
+By default, ``signoff.json`` and ``signoff.xml`` (JUnit) contain exactly one
+final record for every register and field. Field records retain separate reset and access
 checks, including expected/observed values and phase on failure. Final status
 priority is failed, unchecked, skipped, passed, so a passed write test cannot
 hide a missing reset. Register status aggregates its fields. A run with
@@ -120,14 +120,87 @@ serialization is streaming; the run stores compact NumPy status columns,
 not millions of Python testcase objects. Exit status is 1 on test failures;
 an accounting error also prevents successful completion.
 
+Evidence detail and compression
+-------------------------------
+
+``--evidence-detail`` (``write_reports(detail=...)``) sets how much is listed::
+
+   python -m peakrdl_pybind11.signoff --db chip_db -o evidence \
+       --evidence-detail failures --compress
+
+* ``full`` (default) lists every register and field record, as above.
+* ``failures`` lists every failed, skipped or unchecked register, with all its
+  field records, in full. Passed registers are folded into ranges.
+* ``summary`` lists only failed registers in full. Passed, skipped and
+  unchecked registers are folded into ranges.
+
+A ``register_range`` entry covers consecutive instances of one register
+declaration (an RDL path with its array dimensions) whose register and field
+outcomes are identical. It gives the path with ``[*]`` for each array index,
+the base ``address``, the ``dimensions`` and per-dimension ``strides``, the
+row-major ``start``/``stop`` linear indices and ``count``, the ``first`` and
+``last`` instance's path and address, the register status and reason, and per
+field its lsb, width, status, reason and reset/access checks. Instance ``i``
+in ``[start, stop)`` has indices ``numpy.unravel_index(i, dimensions)``, the
+address ``address + sum(index * stride)``, and exactly the record ``full``
+would write. Failure details (expected/observed values and phase) are never
+folded. Memory windows are always listed.
+
+Compact reports keep ``coverage`` and add ``evidence_detail`` plus an
+``accounting`` block in which ``listed + ranged == total`` for registers,
+fields and memory windows. Before writing, every range instance is mapped by
+address to a distinct database register; a gap or duplicate is an accounting
+error, and the serialized count must still equal the database totals. In
+JUnit, a range is one ``register_range`` testcase with ``count`` and
+``field_count`` properties and a ``range`` property holding the JSON entry.
+The testsuite's ``tests``/``failures``/``skipped`` remain database totals, so
+compact JUnit has fewer testcases than ``tests``. Ranges follow arrays:
+separately instantiated registers each become a one-instance range.
+
+``--compress`` (``compress=True``) writes ``signoff.json.gz`` and
+``signoff.xml.gz`` with the same content, compressed on a worker thread.
+
 Measured cost
 -------------
 
 For the 1,048,576-register arrayed map from ``benchmarks/scaling.py``
 (4,194,304 fields), ``run(db, PolicySimulator(db))`` takes about 0.29 s and
-the process peaks at 228 MiB RSS. Writing the evidence dominates:
-``signoff.json`` is 1.1 GB and ``signoff.xml`` 1.2 GB, which take another
-~35 s, so ``python -m peakrdl_pybind11.signoff --db`` on that database takes
-about 37 s end to end (220 MiB peak RSS). Medians of three runs on an Apple M3
-Max with CPython 3.13.2, at main 53df797 with #149 and #150 merged. Simulator
-timings say nothing about hardware transport latency.
+the process peaks at 228 MiB RSS. One field of its register type has no
+reset, so every register is ``unchecked``. End to end,
+``python -m peakrdl_pybind11.signoff --db`` on that database takes:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Options
+     - Time
+     - Peak RSS
+     - ``signoff.json``
+     - ``signoff.xml``
+   * - default (``full``)
+     - 2.6 s
+     - 229 MiB
+     - 1.1 GB
+     - 1.2 GB
+   * - ``--compress``
+     - 3.9 s
+     - 260 MiB
+     - 33 MB
+     - 29 MB
+   * - ``--evidence-detail failures``
+     - 3.0 s
+     - 241 MiB
+     - 1.1 GB
+     - 1.2 GB
+   * - ``--evidence-detail summary``
+     - 0.5 s
+     - 235 MiB
+     - 64 KB
+     - 90 KB
+
+``failures`` saves nothing here because every register is listed. With a
+reset on that field, every register passes and ``failures`` takes 0.5 s for
+52 KB of JSON and 72 KB of JUnit. In 0.9.2, the default reports took about
+34 s (214 MiB). Medians of three runs on an Apple M3 Max with
+CPython 3.13.2. Simulator timings say nothing about hardware transport
+latency.
