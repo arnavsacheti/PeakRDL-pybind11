@@ -45,7 +45,10 @@ jobs:
           - { name: manylinux-aarch64, os: ubuntu-24.04-arm, skip: "*-musllinux_*" }
           - { name: musllinux-aarch64, os: ubuntu-24.04-arm, skip: "*-manylinux_*" }
           - { name: windows-amd64, os: windows-latest }
-          # NumPy publishes no cp310 win_arm64 wheel, so the test install cannot resolve there.
+          # cp310 is skipped on Windows ARM64: NumPy (a hard dependency) publishes no
+          # cp310 win_arm64 wheel (its win_arm64 wheels start at cp311), so the test
+          # step's `pip install` of our wheel falls back to building NumPy from source
+          # and fails. Users there cannot install NumPy from a wheel either.
           - { name: windows-arm64, os: windows-11-arm, skip: "cp310-*" }
           - { name: macos-arm64, os: macos-latest }
           - { name: macos-x86_64, os: macos-15-intel }
