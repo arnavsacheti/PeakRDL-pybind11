@@ -181,7 +181,9 @@ cache.cache_for(soc.control, 0.05)
 
 `native_available()` reports whether the optional extension was built. These
 opt-in names have Python fallbacks; existing `RecordingMaster`/`SimMaster` imports
-remain unchanged. Source installs without a compiler still work, or set
+remain unchanged. Wheels for CPython 3.10–3.14 on Linux (manylinux/musllinux,
+x86_64/aarch64), macOS (arm64/x86_64) and Windows (AMD64, ARM64 for 3.11+) ship the extension
+prebuilt; source installs without a compiler still work, or set
 `PEAKRDL_PYBIND11_NO_NATIVE=1` to omit the extension. Native virtual calls do not
 honor Python subclass overrides, and `.events` materializes a detached list.
 See [native middleware](docs/concepts/native_middleware.rst) for the stable capsule
