@@ -7,6 +7,32 @@ PeakRDL-pybind11 generates Python bindings from SystemRDL register descriptions 
 
 > **Status:** the API documented in this README is the **design target**. The current release ships the foundation (exporter, generated bindings, pluggable masters, the context-manager pattern) and is converging on the surface described here. The full design lives in [`docs/IDEAL_API_SKETCH.md`](docs/IDEAL_API_SKETCH.md). Sections marked aspirational are roadmap items; please file an issue if you hit a gap.
 
+## Quick start
+
+```bash
+pip install "peakrdl-pybind11[cli]"
+peakrdl pybind11 chip.rdl -o out --soc-name MyChip      # RDL -> C++ bindings + Python package
+cd out && pip install .                                  # compile it once
+```
+
+```python
+import MyChip
+from peakrdl_pybind11.masters import MockMaster
+
+soc = MyChip.create()
+soc.attach_master(MyChip.wrap_master(MockMaster()))   # swap in OpenOCDMaster / SSHMaster / your own
+soc.uart.control.modify(enable=1)                     # 1 read + 1 write
+print(soc.uart.status.read())
+```
+
+Very large maps (thousands of distinct register paths) need no compile step: `peakrdl pybind11 chip.rdl -o out --backend data`
+writes a compact `registers.npz`, loaded with `peakrdl_pybind11.datadriven.load("out", master=...)`. `--backend auto`
+(the default) picks between the two; see [Usage](docs/usage.rst) for the trade-offs.
+
+Everything below the quick start is optional: the rest of this README tours the runtime extras layered on top of
+that core (interrupts, snapshots, widgets, tracing, ...). New contributors should start with the
+[architecture overview](CONTRIBUTING.md#architecture).
+
 ## Mental model
 
 A generated module is a **typed tree of nodes** that mirrors the RDL hierarchy. Every node knows its path, its absolute address, its kind (`AddrMap`, `RegFile`, `Reg`, `Field`, `Mem`, `InterruptGroup`, `Alias`, `Signal`), its metadata, and which master serves its address range.
