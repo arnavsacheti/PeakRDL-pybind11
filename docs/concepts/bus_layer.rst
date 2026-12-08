@@ -54,7 +54,8 @@ The simplest configuration is one master for the whole address map:
        ReplayMaster, RecordingMaster,
    )
 
-   soc = MySoC.create(master=OpenOCDMaster("localhost:6666"))
+   soc = MySoC.create()
+   soc.attach_master(OpenOCDMaster("localhost", 6666))
 
 Real SoCs almost never have one bus, though. ``soc.attach_master`` with a
 ``where=`` argument registers a master to serve a subset of the tree:
@@ -352,7 +353,8 @@ into a ``ReplayMaster`` for regression:
    #   rd  @0x40001004  → 0x00000001 (uart.status)
 
    t.save("session.json")
-   soc2 = MySoC.create(master=ReplayMaster.from_file("session.json"))
+   soc2 = MySoC.create()
+   soc2.attach_master(ReplayMaster.from_file("session.json"))
 
 For long-running sessions, wrap the production master in a ``RecordingMaster``
 to capture transactions as they happen, with no per-call instrumentation:

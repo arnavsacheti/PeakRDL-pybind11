@@ -57,13 +57,13 @@ discovery:
    soc["peripherals.uart[0].control"]         # path string (escape hatch)
 
    soc.find(0x4000_1004)                      # → soc.peripherals.uart[0].status
-   soc.find_by_name("control", glob=True)     # → list of all matches
+   soc.find_by_name("control")                # → nodes whose name contains "control"
 
    list(soc.walk())                           # breadth-first iterator over leaves
-   list(soc.walk(kind=Reg))                   # filtered
+   list(soc.walk(kind="reg"))                 # filtered
 
 ``walk()`` yields every leaf in the subtree rooted at the receiver. Pass
-``kind=`` to filter by node kind (e.g. ``Reg``, ``Field``, ``Mem``).
+``kind=`` to filter by node kind (e.g. ``"reg"``, ``"field"``, ``"mem"``).
 
 Metadata via ``.info``
 ----------------------
