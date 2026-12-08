@@ -1300,3 +1300,40 @@ def test_post_create_loads_detected_groups_from_module(monkeypatch: Any) -> None
     assert isinstance(uart.interrupts, InterruptGroup)
 
     interrupts._GROUP_REGISTRY.clear()
+
+
+def test_post_create_finds_detected_groups_above_native_extension(monkeypatch: Any) -> None:
+    """Generated SoC classes live in ``<pkg>._<pkg>_native``, a non-package
+    extension module, while ``interrupts_detected.py`` sits in ``<pkg>``.
+    Without a ``_module_name`` hint the loader must walk up to the package.
+    """
+
+    import sys
+    import types as _types
+
+    from peakrdl_pybind11.runtime import interrupts
+
+    interrupts._GROUP_REGISTRY.clear()
+
+    pkg_name = "peakrdl_pybind11_test_fake_native_soc_pkg"
+    native_name = f"{pkg_name}._{pkg_name}_native"
+    pkg = _types.ModuleType(pkg_name)
+    pkg.__path__ = []  # type: ignore[attr-defined]  # pretend it's a package
+    detected = _types.ModuleType(f"{pkg_name}.interrupts_detected")
+    detected.interrupt_groups = [  # type: ignore[attr-defined]
+        {"path": "soc.uart", "state_reg": "soc.uart.INTR_STATE", "sources": ["tx_done"]}
+    ]
+    monkeypatch.setitem(sys.modules, pkg_name, pkg)
+    monkeypatch.setitem(sys.modules, native_name, _types.ModuleType(native_name))
+    monkeypatch.setitem(sys.modules, detected.__name__, detected)
+
+    native_soc_type = type("NativeSoc", (_FakeSoc,), {"__module__": native_name})
+    soc: Any = native_soc_type()
+    soc.uart = SimpleNamespace(INTR_STATE=MockRegister(tx_done=MockField(value=1)))
+
+    tree = interrupts_post_create(soc)
+
+    assert tree.uart is soc.uart.interrupts
+    assert soc.uart.interrupts.tx_done.is_pending()
+
+    interrupts._GROUP_REGISTRY.clear()

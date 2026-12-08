@@ -987,14 +987,22 @@ def _load_detected_groups(soc: Any) -> list[Mapping[str, Any]]:
     module_name = getattr(soc, "_module_name", None) or type(soc).__module__
     if not module_name or module_name == "__main__":
         return []
-    try:
-        detected = importlib.import_module(f"{module_name}.interrupts_detected")
-    except ImportError:
-        return []
-    except Exception:
-        # A broken auto-generated file shouldn't take down post-create —
-        # log and fall back to the empty tree.
-        logger.exception("could not import detection metadata for %r", soc)
+    # pybind11 reports the native extension (``chip._chip_native``) as the
+    # SoC class's module; the detection file lives in the generated package
+    # above it. Try the module itself, then each enclosing package.
+    detected = None
+    parts = module_name.split(".")
+    while parts and detected is None:
+        try:
+            detected = importlib.import_module(".".join(parts) + ".interrupts_detected")
+        except ImportError:
+            parts.pop()
+        except Exception:
+            # A broken auto-generated file shouldn't take down post-create —
+            # log and fall back to the empty tree.
+            logger.exception("could not import detection metadata for %r", soc)
+            return []
+    if detected is None:
         return []
     payload = getattr(detected, "interrupt_groups", None)
     if not isinstance(payload, list):
