@@ -133,12 +133,54 @@ optional prebuilt extension work with both backends; see
 :doc:`native_middleware`. Reset-value and access-policy signoff runs against
 the same database; see :doc:`signoff`.
 
+Array views
+~~~~~~~~~~~
+
+Arrays are :class:`~peakrdl_pybind11.datadriven.NodeArray` views with the
+native ``ArrayView`` surface (:doc:`arrays`). Indexing follows NumPy:
+integers on every axis return the element; slices (negative steps included),
+``...`` and partial index tuples return another view. A view keeps one range
+per axis, so slicing a million-element array takes constant time and memory
+and creates no element objects.
+
+.. code-block:: python
+
+   soc.blk[3]                         # the element (a regfile)
+   soc.blk[2:6]                       # view, shape (4,)
+   soc.blk[2:6].r10.read()            # ndarray, dtype by regwidth (uint32 here)
+   soc.blk.r10.enable.read()          # one field of every element (bool for 1-bit fields)
+   soc.blk[::2].r10.write(0)          # broadcast write
+   soc.blk.r10[...] = np.arange(len(soc.blk))   # element-wise write
+   soc.blk[1:3].r10.modify(enable=1)  # batched read-modify-write
+   soc.grid[::-1, 1]                  # 2-D: column 1, last row first
+   soc.blk.regs.shape                 # (4, 2, 3) for regs[2][3] inside blk[4]
+   list(soc.walk(kind="array"))       # one NodeArray per array instance
+
+Attribute access projects every element onto a member, through regfile and
+addrmap arrays down to registers and fields; ``arr["name"]`` reaches members
+whose names collide with the view API (``read``, ``shape``, ``path``, ...).
+``read()``, ``write()`` (also ``arr[...] = value``) and ``modify()`` compute
+the element addresses with NumPy and go through the master's ``read_many`` /
+``write_many``, 65,536 accesses per call (``read_many_numpy`` /
+``write_many_numpy`` when the master provides them). They apply the scalar
+register rules to every element: the access policy, side-effect guards and
+read-modify-write payload are checked once for the view before any bus
+traffic; a read-modify-write then issues all of its reads before all of its
+writes, where the native ``ArrayView`` runs one read-modify-write per element.
+Values broadcast to the view's shape, and ``modify()`` takes per-element field
+values (``soc.blk[:4].r10.modify(mode=np.arange(4))``). Register writes mask each
+value to the register width like ``Register.write``; out-of-range field values
+raise ``ValueError``.
+
+Compared with the native ``ArrayView``, register reads use the register's own
+width (``uint8`` to ``uint64``, ``object`` above 64 bits) instead of always
+``uint64``; ``info.path`` and ``info.strides`` describe the view itself
+(``top.blk[2:6]``, negative strides for reversed slices) and
+``info.entry_type_name`` is empty; arrays nested inside arrayed blocks work.
+
 Known limits
 ------------
 
-* No hierarchy-array slicing, ``.pyi`` stubs or the interactive runtime
-  extras on the data backend.
-* Native output for arrays of ``mem`` instances does not export yet; the data
-  backend handles them.
+* No ``.pyi`` stubs or the interactive runtime extras on the data backend.
 * Transport latency (JTAG, SSH) is not measured in CI; only round-trip counts
   with fake transports are.

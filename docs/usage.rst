@@ -28,8 +28,8 @@ These flags shape the generated module before you ever ``pip install`` it.
    Defaults to ``auto``: select ``data`` when the number of distinct register
    paths exceeds 5,000 (array elements are not counted; native code emits them
    once), including designs containing memory windows. The data backend supports
-   memory index/slice I/O; hierarchy-array slicing and the richer generated
-   runtime remain native-only. The choice depends only on the design, never on
+   memory index/slice I/O and NumPy-style array views; the richer generated
+   runtime remains native-only. The choice depends only on the design, never on
    the host's ``PATH``, and is printed to stderr. Explicit ``native`` or ``data``
    always wins. The Python ``Pybind11Exporter`` API continues to generate native modules.
 
