@@ -498,15 +498,15 @@ class NodeArray:
         "_edge",
         "_hops",
         "_line",
+        "_name",
+        "_path",
         "_projections",
         "_root",
         "_rows",
         "_select",
         "_type",
         "address",
-        "name",
         "parent",
-        "path",
         "shape",
     )
 
@@ -523,9 +523,9 @@ class NodeArray:
     _line: range | None
     _rows: dict[int, NodeArray] | None  # Integer-indexed rows of a declared multi-dim array.
     _projections: dict[str, NodeArray]
-    name: str
+    _name: str | None  # Rendered on first use: most views only do I/O.
+    _path: str | None
     address: int  # Address of the first selected element.
-    path: str
     parent: Node  # The node declaring the array.
     shape: tuple[int, ...]
 
@@ -549,7 +549,7 @@ class NodeArray:
         self._line = range(dims[0]) if len(dims) == 1 else None
         self._rows = None if len(dims) == 1 else {}
         self._projections = {}
-        self.name, self.address, self.path, self.parent, self.shape = name, address, path, parent, dims
+        self._name, self._path, self.address, self.parent, self.shape = name, path, address, parent, dims
 
     def _view(
         self,
@@ -571,7 +571,7 @@ class NodeArray:
         view._projections = {}
         view.parent = root.parent
         view.shape = tuple(len(s) for s in select if isinstance(s, range))
-        view.path, view.name = view._label()
+        view._name = view._path = None
         view.address = view._base + sum(
             (s if isinstance(s, int) else s.start) * stride
             for (_, stride), s in zip(view._axes, select, strict=True)
@@ -586,8 +586,21 @@ class NodeArray:
             view._line = range(flat + step.start * size, flat + step.stop * size, step.step * size)
         return view
 
+    @property
+    def path(self) -> str:
+        """Dotted path; each array level's selection follows its name, as in ``top.blk[1:3].regs[:, 0]``."""
+        if self._path is None:
+            self._path, self._name = self._label()
+        return self._path
+
+    @property
+    def name(self) -> str:
+        """The last path segment, selection included (``regs[:, 0]``)."""
+        if self._name is None:
+            self._path, self._name = self._label()
+        return self._name
+
     def _label(self) -> tuple[str, str]:
-        """(path, name): every array level's selection follows its name, as in ``top.blk[1:3].regs[:, 0]``."""
         root = self._root
         k = len(root._axes)
         suffix = _selection_text(self._select[:k], self._axes[:k])
