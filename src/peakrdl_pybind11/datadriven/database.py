@@ -384,6 +384,26 @@ def build_database(root: RootNode | AddressableNode) -> RegisterDatabase:
     )
 
 
-def export_datadriven(root: RootNode | AddressableNode, out_dir: str | Path) -> Path:
-    """Export a build-free register database; return its NPZ path."""
-    return build_database(root).save(out_dir)
+def export_datadriven(
+    root: RootNode | AddressableNode,
+    out_dir: str | Path,
+    *,
+    soc_name: str | None = None,
+    gen_pyi: bool = True,
+) -> Path:
+    """Export a build-free register database; return its NPZ path.
+
+    With ``gen_pyi`` (the default) the typed loader module ``<soc_name>.py`` and
+    its ``.pyi`` stub are written beside the database; ``soc_name`` defaults to
+    the root node's name (see :func:`~peakrdl_pybind11.datadriven.write_typed_module`).
+    Without it, a loader an earlier export wrote there is removed.
+    """
+    from .stubs import _remove_typed_module, write_typed_module
+
+    database = build_database(root)
+    path = database.save(out_dir)
+    if gen_pyi:
+        write_typed_module(database, path, soc_name=soc_name)
+    else:
+        _remove_typed_module(database, path, soc_name)
+    return path

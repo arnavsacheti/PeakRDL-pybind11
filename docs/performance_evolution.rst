@@ -218,8 +218,9 @@ artifacts.  The compressed package-text value is a deterministic deflate proxy,
 not a wheel size.  Peak RSS is the worker-process high-water mark through
 export, sampled before manifest inspection, deflate calculation, or an optional
 wheel build.  No 100k wheel was built.  These output profiles apply only to the
-native backend; explicit or automatic selection of the data backend always
-emits ``registers.npz`` and ignores native profile/artifact switches.
+native backend; explicit or automatic selection of the data backend emits
+``registers.npz`` (plus its typed loader unless ``--no-gen-pyi``) and ignores
+native output profiles.
 
 Sparse 2 TiB address span
 -------------------------

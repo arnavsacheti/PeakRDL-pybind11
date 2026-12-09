@@ -37,8 +37,10 @@ These flags shape the generated module before you ever ``pip install`` it.
    Nonnegative register-path cutoff for ``auto`` (default ``5000``). The
    cutoff is strict: exactly ``COUNT`` paths can remain native.
 
-The ``data`` backend produces only ``registers.npz``. Load it without a C++
-toolchain or chip-specific build:
+The ``data`` backend produces ``registers.npz`` and a typed loader module,
+``<soc_name>.py`` with its ``.pyi`` stub (see "Typed access" in
+:doc:`concepts/backends`). Load it without a C++ toolchain or chip-specific
+build:
 
 .. code-block:: python
 
@@ -67,7 +69,8 @@ registers within a memory still receive their normal register/field checks.
 
 Native-generation options below, including output profiles and their artifact
 overrides, are ignored when explicit or automatic backend selection chooses
-``data``; its output remains ``registers.npz``.
+``data``, except ``--soc-name``, which names the typed loader, and
+``--gen-pyi`` / ``--no-gen-pyi``, which keeps or skips it.
 
 ``--soc-name``
    Name of the generated SoC module. Defaults to a name derived from the input
@@ -95,7 +98,9 @@ overrides, are ignored when explicit or automatic backend selection chooses
    Generate ``.pyi`` stub files. Stubs declare every node, every enum, every
    field as a typed surface — IDE autocomplete and ``mypy``/``pyright`` see
    field names, enum members, and ``modify(**fields)`` keyword types. On by
-   default; turn off only if you're sure you don't want them.
+   default; turn off only if you're sure you don't want them. With the
+   ``data`` backend this is the typed loader, ``<soc_name>.py`` and
+   ``<soc_name>.pyi`` beside ``registers.npz``.
 
 ``--split-bindings COUNT``
    Split bindings into multiple ``.cpp`` files for parallel compilation when

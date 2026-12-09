@@ -14,7 +14,7 @@ from hypothesis.stateful import (
 )
 
 from peakrdl_pybind11 import FieldInt, RegisterInt
-from peakrdl_pybind11.exporter import _RESERVED_WORDS
+from peakrdl_pybind11._node_model import _RESERVED_WORDS
 from peakrdl_pybind11.masters import MockMaster
 from peakrdl_pybind11.masters.base import AccessOp
 

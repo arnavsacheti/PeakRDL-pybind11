@@ -146,7 +146,7 @@ class Exporter(ExporterSubcommandPlugin):
             dest="gen_pyi",
             enabled="--gen-pyi",
             disabled="--no-gen-pyi",
-            noun=".pyi stub files",
+            noun=".pyi stub files (data backend: the typed loader module and its stub)",
         )
         _add_boolean_pair(
             arg_group,
@@ -250,7 +250,16 @@ class Exporter(ExporterSubcommandPlugin):
         if backend == "data":
             from .datadriven import export_datadriven
 
-            export_datadriven(top_node, options.output)
+            # Output profiles are native-only; the typed loader follows gen_pyi alone.
+            gen_pyi = getattr(options, "gen_pyi", None)
+            if gen_pyi is None:
+                gen_pyi = (getattr(self, "cfg", {}) or {}).get("gen_pyi")
+            export_datadriven(
+                top_node,
+                options.output,
+                soc_name=getattr(options, "soc_name", None),
+                gen_pyi=gen_pyi is not False,
+            )
             return
 
         exporter = Pybind11Exporter()
