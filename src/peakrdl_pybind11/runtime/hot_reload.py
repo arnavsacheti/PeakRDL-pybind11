@@ -184,11 +184,12 @@ def reload(soc: _Soc) -> None:
        Checked **before** the policy gate so users see the real cause.
     2. Honour ``policy = "fail"`` by raising ``RuntimeError`` and leaving
        the world untouched.
-    3. Resolve the generated module from ``soc`` (``__module__`` of the
-       SoC class, falling back to a ``_module_name`` attribute) and call
+    3. Resolve the generated package from ``soc`` (a ``_module_name``
+       attribute, else ``__module__`` of the SoC class, walking up to the
+       enclosing package that exposes the factory) and call
        :func:`importlib.reload` on it.
-    4. Build a fresh SoC by calling the new module's factory and reattach
-       the existing master so hardware bus state is preserved.
+    4. Build a fresh SoC by calling the new module's factory and attach
+       the existing master to it so hardware bus state is preserved.
     5. Bump the generation counter — *after* a successful reload so a
        failed import does not strand handles in a useless state.
     6. Emit a ``UserWarning`` so the loud-by-default contract is honoured.
@@ -225,13 +226,13 @@ def reload(soc: _Soc) -> None:
 
 
 def _resolve_module(soc: _Soc) -> types.ModuleType:
-    """Return the module object backing ``soc``.
+    """Return the module object backing ``soc``: the one exposing its factory.
 
-    Generated modules expose ``Soc.create(master=...)`` and live at the
-    package's top level. We first honour an explicit ``_module_name`` hint,
-    then fall back to ``type(soc).__module__`` — both routes resolve via
-    ``sys.modules``/``importlib`` so any aliasing (e.g. ``mychip._native``
-    re-exported through ``mychip``) lands on the same module object.
+    We first honour an explicit ``_module_name`` hint, then fall back to
+    ``type(soc).__module__``. pybind11 reports the native extension
+    (``chip._chip_native``) as a generated SoC class's module, while
+    ``create()`` lives in the generated package above it, so the name is
+    walked up to the first enclosing module that exposes a factory.
     """
 
     name = getattr(soc, "_module_name", None) or type(soc).__module__
@@ -240,7 +241,15 @@ def _resolve_module(soc: _Soc) -> types.ModuleType:
             "soc.reload() cannot determine the generated module to reload; "
             "set soc._module_name or define the SoC class in an importable module"
         )
-    return importlib.import_module(name)
+    parts = name.split(".")
+    while parts:
+        module = importlib.import_module(".".join(parts))
+        if _find_factory(module) is not None:
+            return module
+        parts.pop()
+    raise RuntimeError(
+        f"soc.reload() found no create()/Soc.create() factory in {name!r} or its enclosing packages"
+    )
 
 
 def _rebind_soc(soc: _Soc, reloaded_module: types.ModuleType) -> None:
@@ -249,6 +258,8 @@ def _rebind_soc(soc: _Soc, reloaded_module: types.ModuleType) -> None:
     The exact factory varies between generated modules; we look for the
     documented entry points in priority order. Whatever shape the new soc
     takes, the *old* master is moved across so bus state is preserved.
+    Generated factories take no arguments, so the master is attached to the
+    new SoC afterwards (``attach_master`` when it has one).
     """
 
     factory = _find_factory(reloaded_module)
@@ -258,8 +269,14 @@ def _rebind_soc(soc: _Soc, reloaded_module: types.ModuleType) -> None:
             "create()/Soc.create() factory; cannot rebind tree"
         )
 
+    # A generated SoC records the master ``attach_master`` received.
     master = getattr(soc, "master", None)
-    new_soc = factory(master=master)
+    if master is None:
+        master = getattr(soc, "_peakrdl_master_owner", None)
+    new_soc = factory()
+    attach_master = getattr(new_soc, "attach_master", None)
+    if master is not None and callable(attach_master):
+        attach_master(master)
 
     # Re-bind: we keep the identity of ``soc`` (callers' references stay
     # valid) but its internals are wholesale replaced by the new tree.

@@ -163,28 +163,31 @@ def _strip_soc_root(path: str) -> str:
     return rest
 
 
-def _array_property(attr: str, native_getter):
+def _array_property(attr: str, native_descriptor):
     """Build a data descriptor for an arrayed child attribute.
 
     ``attr`` is the Python attribute name (e.g. ``"lut"``). The
     returned property's getter returns the instance's view (stored
-    under :data:`_ARRAY_VIEWS_ATTR`) and falls back to ``native_getter`` (the original pybind11
-    ``def_readonly`` accessor) when no wrapper has been installed —
-    handy if a user looks up the attribute before ``create()`` has
-    fired the post-create hook chain.
+    under :data:`_ARRAY_VIEWS_ATTR`) and falls back to
+    ``native_descriptor`` (the original pybind11 ``def_readonly``
+    accessor) when no wrapper has been installed — handy if a user
+    looks up the attribute before ``create()`` has fired the
+    post-create hook chain.
 
     The ``_peakrdl_array_wrapper`` marker on ``_fget`` lets
     :func:`_install_array_properties` detect a previously-installed
     wrapper and skip re-wrapping (idempotency under hot reload /
-    duplicate module import).
+    duplicate module import); ``_peakrdl_native_descriptor`` lets it
+    recover the pybind11 descriptor the wrapper replaced.
     """
     def _fget(self):
         views = self.__dict__.get(_ARRAY_VIEWS_ATTR)
         if views is not None and attr in views:
             return views[attr]
-        return native_getter(self)
+        return native_descriptor.__get__(self, type(self))
 
     _fget._peakrdl_array_wrapper = True
+    _fget._peakrdl_native_descriptor = native_descriptor
 
     def _fset(self, value):
         self.__dict__.setdefault(_ARRAY_VIEWS_ATTR, {})[attr] = value
@@ -202,8 +205,9 @@ def _install_array_properties() -> None:
 
     Idempotent: ``_array_property`` stamps the getter with
     ``_peakrdl_array_wrapper = True``; a second invocation (hot
-    reload, dual ``__init__.py`` import paths) skips already-wrapped
-    attributes rather than chaining a new layer.
+    reload, dual ``__init__.py`` import paths) recovers the captured
+    descriptor from already-wrapped attributes rather than chaining a
+    new layer.
 
     Phases 1+2 cover arrays whose parent is the SoC class (register or
     regfile arrays at the SoC root). A future phase will handle nested
@@ -239,20 +243,14 @@ def _install_array_properties() -> None:
             continue
         existing_fget = getattr(native_descriptor, "fget", None)
         if getattr(existing_fget, "_peakrdl_array_wrapper", False):
-            # Already installed — preserve the originally-captured
-            # pybind11 descriptor and move on. Idempotent under
-            # duplicate import (the exporter writes the runtime to both
-            # ``out/__init__.py`` and ``out/<soc>/__init__.py``).
-            continue
+            # Already installed by an earlier execution of this module
+            # (``soc.reload()``, or the exporter's second copy at
+            # ``out/__init__.py``): recover the pybind11 descriptor it
+            # replaced instead of chaining a new layer.
+            native_descriptor = existing_fget._peakrdl_native_descriptor
+        else:
+            setattr(parent_cls, attr, _array_property(attr, native_descriptor))
         _NATIVE_ARRAY_DESCRIPTORS[(parent_cls, attr)] = native_descriptor
-
-        # Bind the descriptor into the closure so the swap is
-        # idempotent (rerunning ``_install_array_properties`` keeps
-        # using the same fallback rather than chaining a new layer).
-        def _native_getter(self, _desc=native_descriptor):
-            return _desc.__get__(self, type(self))
-
-        setattr(parent_cls, attr, _array_property(attr, _native_getter))
 
 
 _install_array_properties()

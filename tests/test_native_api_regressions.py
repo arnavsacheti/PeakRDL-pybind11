@@ -16,6 +16,7 @@ from systemrdl import RDLCompiler
 
 from peakrdl_pybind11.datadriven import build_database, create
 from peakrdl_pybind11.masters import MockMaster
+from peakrdl_pybind11.runtime.arrays import ArrayView
 from tests._generated_build import build_generated_module
 
 pytestmark = pytest.mark.integration
@@ -156,3 +157,27 @@ def test_array_views_do_not_outlive_their_soc(module: Any) -> None:
     del entry
     gc.collect()
     assert alive() is None
+
+
+def test_reload_rebuilds_from_the_generated_package(module: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    # ``importlib.reload`` finds the package through ``sys.path`` like any import.
+    monkeypatch.syspath_prepend(str(Path(module.__file__).parents[1]))
+    soc = module.create()
+    master = module.MockMaster()
+    soc.attach_master(master)
+    soc.lut[1].write(0x11)
+    soc.blk.ctrl.write(0x5)
+
+    with pytest.warns(UserWarning, match="stale"):
+        soc.reload()
+
+    # Bus state survives and the rebuilt tree drives the same master.
+    assert soc.lut[1].read(raw=True) == 0x11
+    assert soc.blk.ctrl.read(raw=True) == 0x5
+    soc.lut[2].write(0x22)
+    assert master.read(0x8, 4) == 0x22
+    assert soc["lut[2]"].read(raw=True) == 0x22
+    assert isinstance(soc.lut, ArrayView)
+    with pytest.warns(UserWarning, match="stale"):
+        soc.reload()
+    assert soc.lut[2].read(raw=True) == 0x22
