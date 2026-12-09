@@ -648,7 +648,7 @@ public:
     std::string __repr__() const {
         std::ostringstream oss;
         oss << "<Register '" << name_ << "' @ 0x" << std::hex << std::setfill('0')
-            << std::setw(4) << offset_ << " (" << std::dec << width_ << " bits)>";
+            << std::setw(4) << offset_ << " (" << std::dec << width_ * 8 << " bits)>";
         return oss.str();
     }
 
