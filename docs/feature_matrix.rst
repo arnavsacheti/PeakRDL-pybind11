@@ -764,7 +764,7 @@ Errors
    * - Out-of-range field value
      - ``ValueError`` with bit width and valid range
      - implemented
-     - ``runtime/values.py`` (``_coerce_field_value``) raises :class:`ValueError` with the field name, width, and ``[0, max]`` range on every ``modify`` / ``write_fields`` / ``replace``.
+     - ``field.write``, ``reg.modify(**fields)`` / ``reg.write_fields`` and ``RegisterValue.replace`` raise :class:`ValueError` with the field path, width, and ``[0, max]`` range before any bus access, on both backends (``_field_range_error`` in ``runtime/values.py``); a value wider than its field is never masked.
    * - Unknown field name in ``modify``
      - ``AttributeError`` with did-you-mean suggestion
      - implemented

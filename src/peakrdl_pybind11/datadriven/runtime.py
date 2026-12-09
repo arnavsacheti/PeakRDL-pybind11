@@ -15,7 +15,7 @@ from .._rmw import NEUTRAL_ONE, NO_NEUTRAL, rmw_payload
 from ..masters.base import AccessOp, MasterBase
 from ..runtime.errors import AccessError, NotSupportedError, SideEffectError
 from ..runtime.side_effects import check_read_allowed
-from ..runtime.values import FieldValue, RegisterValue
+from ..runtime.values import FieldValue, RegisterValue, _field_range_error
 from .database import FIELD, MEMORY, ON_READ, ON_WRITE, READ, REGISTER, WRITE, RegisterDatabase, load_database
 
 
@@ -705,8 +705,8 @@ class Register(Node):
                 if not field.access & WRITE:
                     raise AccessError(f"{self.path}.{name}", field.metadata["sw"])
                 field_value = operator.index(field_value)
-                if field_value < 0 or field_value >= 1 << field.width:
-                    raise ValueError(f"{self.path}.{name} requires an unsigned {field.width}-bit value")
+                if not 0 <= field_value < 1 << field.width:
+                    raise _field_range_error(f"{self.path}.{name}", field_value, field.width)
                 mask |= ((1 << field.width) - 1) << field.lsb
                 value |= field_value << field.lsb
         if descriptor.unneutral & ~mask:
