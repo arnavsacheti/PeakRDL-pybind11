@@ -855,8 +855,10 @@ public:
         return static_cast<size_t>(resolved);
     }
 
+    // Reads are masked to the word width, as the data backend does: a 12-bit
+    // memory on a 2-byte bus never returns more than 0xFFF.
     uint64_t read_word(size_t index) {
-        return master()->read(offset_ + index * stride_, word_bytes_);
+        return master()->read(offset_ + index * stride_, word_bytes_) & word_mask();
     }
 
     void write_word(size_t index, uint64_t value) {
@@ -882,7 +884,12 @@ public:
         for (size_t i = 0; i < count; ++i) {
             ops.push_back({offset_ + (start + i) * stride_, 0, word_bytes_});
         }
-        return master()->read_many(ops);
+        std::vector<uint64_t> words = master()->read_many(ops);
+        const uint64_t mask = word_mask();
+        for (uint64_t& word : words) {
+            word &= mask;
+        }
+        return words;
     }
 
     /**

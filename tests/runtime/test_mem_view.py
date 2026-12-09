@@ -264,6 +264,24 @@ class TestSliceAssignment:
         with pytest.raises(ValueError):
             mem[0:4] = [1, 2, 3]
 
+    @pytest.mark.parametrize("values", [[1.9, 2], np.array([1.5, 2.0]), [np.float32(3.0), 4]])
+    def test_assign_non_integers_raises_before_the_bus(self, mem: Any, values: Any) -> None:
+        mem[0:2] = [5, 6]
+        before = mem.write_block_calls
+        with pytest.raises(TypeError):
+            mem[0:2] = values
+        with pytest.raises(TypeError):
+            mem[0:4][0:2] = values
+        assert mem.write_block_calls == before
+        assert [mem[0], mem[1]] == [5, 6]
+
+    def test_view_index_assignment_rejects_non_integers(self, mem: Any) -> None:
+        view = mem[0:4]
+        with pytest.raises(TypeError):
+            view[0] = 1.9
+        view[0] = np.uint16(7)
+        assert mem[0] == 7
+
     def test_slice_assignment_uses_burst_when_available(self, mem: Any) -> None:
         before = mem.write_block_calls
         mem[10:30] = list(range(20))
