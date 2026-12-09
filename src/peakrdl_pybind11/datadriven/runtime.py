@@ -14,6 +14,7 @@ import numpy as np
 from .._rmw import NEUTRAL_ONE, NO_NEUTRAL, rmw_payload
 from ..masters.base import AccessOp, MasterBase
 from ..runtime.errors import AccessError, NotSupportedError, SideEffectError
+from ..runtime.routing import _attribute_child, resolve_path
 from ..runtime.side_effects import check_read_allowed
 from ..runtime.values import FieldValue, RegisterValue, _field_range_error
 from .database import FIELD, MEMORY, ON_READ, ON_WRITE, READ, REGISTER, WRITE, RegisterDatabase, load_database
@@ -158,7 +159,12 @@ class Node:
         return self._child(name, self._type.child(self._context, name))
 
     def __getitem__(self, name: str, /) -> Node | NodeArray:
-        return self._child(name, self._type.child(self._context, name))
+        """A child by name, or a node by path (``soc["blk.regs[3].ctrl"]``).
+
+        Names are looked up as RDL children, so ones colliding with API
+        methods (``reg["read"]``) still resolve.
+        """
+        return resolve_path(self, name, _item_child)
 
     def __iter__(self) -> Iterator[Node | NodeArray | int]:
         return self._iter_children()
@@ -793,6 +799,17 @@ class Field(Node):
                 encode=self._type.encode,
             )
         )
+
+
+def _item_child(node: Node | NodeArray, name: str) -> Node | NodeArray:
+    """Path step: RDL children of nodes; attribute projections of arrays."""
+    if not isinstance(node, Node):
+        return _attribute_child(node, name)
+    try:
+        edge = node._type.child(node._context, name)
+    except AttributeError:
+        raise KeyError(name) from None
+    return node._child(name, edge)
 
 
 def _addresses(values: Sequence[int] | np.ndarray) -> np.ndarray:

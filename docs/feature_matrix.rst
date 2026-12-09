@@ -652,7 +652,7 @@ These are the planned runtime surfaces, indexed for cross-reference.
      - ``soc.find(addr)``, ``soc.find_by_name(...)``, ``soc.walk(kind="reg")``,
        path-string indexing
      - implemented
-     - ``soc.find`` / ``soc.find_by_name`` / ``soc.walk(kind=…)`` ship via ``runtime/routing.py`` (attached to every SoC by the post-create ``attach_discovery`` hook).
+     - ``soc.find`` / ``soc.find_by_name`` / ``soc.walk(kind=…)`` ship via ``runtime/routing.py`` (attached to every SoC by the post-create ``attach_discovery`` hook). Path-string indexing (``soc["peripherals.uart[0].control"]``) works on the SoC and every regfile/addrmap of both backends through the shared ``routing.resolve_path``.
    * - Metadata namespace
      - ``.info.{address, path, fields, tags, is_volatile, is_interrupt_source,
        precedence, paritycheck, on_read, on_write, alias_kind, reset}``

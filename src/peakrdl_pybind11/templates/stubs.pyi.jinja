@@ -539,6 +539,10 @@ class {{ type.cls }}(NodeBase):
 
     def __init__(self, name: str, base_offset: int, relative_offset: int, index_base: int) -> None: ...
 
+    def __getitem__(self, path: str) -> Any:
+        """The node at a dotted path below this one, e.g. ``["regs[3].ctrl"]``"""
+        ...
+
     {% for child in type.children %}
     {{ child.name }}: {{ child.hint }}
     {% endfor %}
@@ -557,6 +561,10 @@ class {{ soc_name }}_t(NodeBase):
 
     def transaction(self) -> Transaction:
         """Open a cross-register write-batching transaction context"""
+        ...
+
+    def __getitem__(self, path: str) -> Any:
+        """The node at a dotted path, e.g. ``soc["peripherals.uart[0].control"]``"""
         ...
 
     {% for child in nodes.top_children %}

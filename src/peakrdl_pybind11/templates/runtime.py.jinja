@@ -454,6 +454,14 @@ if not getattr({{ soc_name }}_t.attach_master, "__peakrdl_master_enhanced__", Fa
     {{ soc_name }}_t.attach_master = _attach_master
 
 
+# Path indexing (``soc["blk.regs[3].ctrl"]``) on the SoC and every
+# regfile/addrmap class, through the resolver the data backend shares.
+from peakrdl_pybind11.runtime.routing import resolve_path as _peakrdl_resolve_path
+
+for _container_cls in ({{ soc_name }}_t,{% for type in nodes.node_types if type.kind in ("regfile", "addrmap") %} {{ type.cls }},{% endfor %}):
+    _container_cls.__getitem__ = _peakrdl_resolve_path
+
+
 # Generated flag/enum types from SystemRDL fields
 {% for reg in nodes.reg_types if reg in nodes.flag_regs %}
 class {{ reg | pybind_name }}_f(RegisterIntFlag):
