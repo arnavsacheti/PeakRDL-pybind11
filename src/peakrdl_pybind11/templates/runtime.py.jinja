@@ -90,12 +90,12 @@ def create():
 # ``_ARRAY_PATHS`` lists every arrayed node's RDL path (with the
 # leading SoC-root segment stripped, mirroring ``Signal`` paths in
 # ``runtime/signals.py``). ``_wrap_arrays`` walks the path on a freshly
-# created SoC, collects the entry references via the C++ binding's
-# sequence protocol, builds an :class:`ArrayView` from them, and stashes
-# the wrapper in a per-instance cache.
+# created SoC, collects the entry references via the C++ binding,
+# builds an :class:`ArrayView` from them, and stores the views on the
+# SoC instance itself.
 #
 # A class-level property (installed once at module import) routes
-# ``parent.<array>`` lookups through the cache, falling back to the
+# ``parent.<array>`` lookups to those views, falling back to the
 # original pybind11 ``def_readonly`` getter when the wrapper has not
 # been installed yet. Pybind11's ``def_readonly`` creates a *data*
 # descriptor that wins over instance ``__dict__``; replacing it with
@@ -132,14 +132,11 @@ _REG_ARRAY_PATHS: list[tuple[str, tuple[int, ...]]] = [
 {% endfor %}
 ]
 
-# Per-instance ArrayView cache: ``id(parent) -> {attr_name: ArrayView}``.
-# Keyed by ``id`` so the property doesn't have to hash arbitrary
-# pybind11 objects (and so we don't accidentally extend their
-# lifetime). Entries are cleared by :func:`_wrap_arrays` on every
-# ``create()``, which is the only place we'd see a stale id (the prior
-# SoC at that address has already been garbage-collected by the time
-# the new one shares its id).
-_ARRAY_VIEW_CACHE: dict[int, dict[str, object]] = {}
+# Instance attribute holding ``{attr_name: ArrayView}`` for one SoC. The
+# views live and die with their SoC: nothing module-level refers to them,
+# and every reference between a SoC, its views and their entries is one the
+# garbage collector can see (see :func:`_flatten_cxx_array`).
+_ARRAY_VIEWS_ATTR = "_peakrdl_array_views"
 
 # ``(parent_cls, attr_name) -> original pybind11 descriptor``. Captured
 # by :func:`_install_array_properties` before we overwrite the class
@@ -166,48 +163,51 @@ def _strip_soc_root(path: str) -> str:
     return rest
 
 
-def _array_property(attr: str, native_getter):
+def _array_property(attr: str, native_descriptor):
     """Build a data descriptor for an arrayed child attribute.
 
     ``attr`` is the Python attribute name (e.g. ``"lut"``). The
-    returned property's getter consults :data:`_ARRAY_VIEW_CACHE`
-    first and falls back to ``native_getter`` (the original pybind11
-    ``def_readonly`` accessor) when no wrapper has been installed —
-    handy if a user looks up the attribute before ``create()`` has
-    fired the post-create hook chain.
+    returned property's getter returns the instance's view (stored
+    under :data:`_ARRAY_VIEWS_ATTR`) and falls back to
+    ``native_descriptor`` (the original pybind11 ``def_readonly``
+    accessor) when no wrapper has been installed — handy if a user
+    looks up the attribute before ``create()`` has fired the
+    post-create hook chain.
 
     The ``_peakrdl_array_wrapper`` marker on ``_fget`` lets
     :func:`_install_array_properties` detect a previously-installed
     wrapper and skip re-wrapping (idempotency under hot reload /
-    duplicate module import).
+    duplicate module import); ``_peakrdl_native_descriptor`` lets it
+    recover the pybind11 descriptor the wrapper replaced.
     """
     def _fget(self):
-        cache = _ARRAY_VIEW_CACHE.get(id(self))
-        if cache is not None and attr in cache:
-            return cache[attr]
-        return native_getter(self)
+        views = self.__dict__.get(_ARRAY_VIEWS_ATTR)
+        if views is not None and attr in views:
+            return views[attr]
+        return native_descriptor.__get__(self, type(self))
 
     _fget._peakrdl_array_wrapper = True
+    _fget._peakrdl_native_descriptor = native_descriptor
 
     def _fset(self, value):
-        cache = _ARRAY_VIEW_CACHE.setdefault(id(self), {})
-        cache[attr] = value
+        self.__dict__.setdefault(_ARRAY_VIEWS_ATTR, {})[attr] = value
 
     return property(_fget, _fset)
 
 
 def _install_array_properties() -> None:
-    """Swap pybind11 ``def_readonly`` accessors for cache-routing properties.
+    """Swap pybind11 ``def_readonly`` accessors for view-routing properties.
 
     Runs once at module import. Captures the original pybind11
     descriptor in :data:`_NATIVE_ARRAY_DESCRIPTORS` (keyed by parent
     class + attribute name) before replacing the class attribute with
-    a Python data descriptor that consults :data:`_ARRAY_VIEW_CACHE`.
+    a Python data descriptor that returns the instance's array view.
 
     Idempotent: ``_array_property`` stamps the getter with
     ``_peakrdl_array_wrapper = True``; a second invocation (hot
-    reload, dual ``__init__.py`` import paths) skips already-wrapped
-    attributes rather than chaining a new layer.
+    reload, dual ``__init__.py`` import paths) recovers the captured
+    descriptor from already-wrapped attributes rather than chaining a
+    new layer.
 
     Phases 1+2 cover arrays whose parent is the SoC class (register or
     regfile arrays at the SoC root). A future phase will handle nested
@@ -243,57 +243,55 @@ def _install_array_properties() -> None:
             continue
         existing_fget = getattr(native_descriptor, "fget", None)
         if getattr(existing_fget, "_peakrdl_array_wrapper", False):
-            # Already installed — preserve the originally-captured
-            # pybind11 descriptor and move on. Idempotent under
-            # duplicate import (the exporter writes the runtime to both
-            # ``out/__init__.py`` and ``out/<soc>/__init__.py``).
-            continue
+            # Already installed by an earlier execution of this module
+            # (``soc.reload()``, or the exporter's second copy at
+            # ``out/__init__.py``): recover the pybind11 descriptor it
+            # replaced instead of chaining a new layer.
+            native_descriptor = existing_fget._peakrdl_native_descriptor
+        else:
+            setattr(parent_cls, attr, _array_property(attr, native_descriptor))
         _NATIVE_ARRAY_DESCRIPTORS[(parent_cls, attr)] = native_descriptor
-
-        # Bind the descriptor into the closure so the swap is
-        # idempotent (rerunning ``_install_array_properties`` keeps
-        # using the same fallback rather than chaining a new layer).
-        def _native_getter(self, _desc=native_descriptor):
-            return _desc.__get__(self, type(self))
-
-        setattr(parent_cls, attr, _array_property(attr, _native_getter))
 
 
 _install_array_properties()
 
 
-def _flatten_cxx_array(cxx_array, dims: tuple[int, ...]) -> list:
+def _flatten_cxx_array(cxx_array, dims: tuple[int, ...], owner) -> list:
     """Walk a nested C++ ``ArrayBase`` chain into a flat row-major list.
 
-    For a 1-D array (``len(dims) == 1``) this is just
-    ``[cxx_array[i] for i in range(dims[0])]`` — identical to what
-    Phase 1 + Phase 2 did inline. For ``len(dims) > 1`` (Phase 3 of
-    Tier 3 array support, #138) it recurses into each outer entry
-    and concatenates the results, producing the flat row-major list
-    that :class:`ArrayView` expects (its ``_indices`` and tuple
-    ``__getitem__`` both assume row-major).
+    For ``len(dims) > 1`` (Phase 3 of Tier 3 array support, #138) it
+    recurses into each outer entry and concatenates the results,
+    producing the flat row-major list that :class:`ArrayView` expects
+    (its ``_indices`` and tuple ``__getitem__`` both assume row-major).
 
-    The leaf elements are the same pybind11 ``reference_internal``
-    handles that direct indexing returns, so identity stability
-    survives flattening — ``soc.matrix[2, 5] is soc.matrix[2][5]``
-    holds because both hit the same underlying entry object.
+    Leaf entries come from ``_peakrdl_entry``, which skips pybind11's
+    hidden keep-alive (invisible to the garbage collector, so a view
+    cached on the SoC would pin the SoC forever). Each entry instead
+    holds ``owner``, the SoC whose memory backs it, in its instance
+    dict: an entry the caller keeps still keeps its SoC alive, and a
+    dropped SoC is collected together with its views. Direct indexing
+    of the C++ array returns these same registered handles, so
+    ``soc.matrix[2, 5] is soc.matrix[2][5]`` holds.
     """
     if not dims:
         return []
     if len(dims) == 1:
-        return [cxx_array[i] for i in range(dims[0])]
+        flat = [cxx_array._peakrdl_entry(i) for i in range(dims[0])]
+        for entry in flat:
+            entry._peakrdl_owner = owner
+        return flat
     inner_dims = dims[1:]
-    flat: list = []
+    flat = []
     for i in range(dims[0]):
-        flat.extend(_flatten_cxx_array(cxx_array[i], inner_dims))
+        flat.extend(_flatten_cxx_array(cxx_array[i], inner_dims, owner))
     return flat
 
 
 def _wrap_arrays(soc) -> None:
     """Build an :class:`ArrayView` for each arrayed child of ``soc``.
 
-    The view is stashed in :data:`_ARRAY_VIEW_CACHE` so the
-    class-level data descriptor returns it on attribute access. The
+    The views are stored on ``soc`` (:data:`_ARRAY_VIEWS_ATTR`) so the
+    class-level data descriptor returns them on attribute access. The
     raw C++ binding remains reachable through the original pybind11
     descriptor — only the user-facing attribute switches.
 
@@ -320,19 +318,17 @@ def _wrap_arrays(soc) -> None:
             for segment in parent_path.split("."):
                 parent = getattr(parent, segment)
         # Reach through the captured pybind11 descriptor to get the
-        # raw C++ array — bypassing our cache-routing property, which
-        # would otherwise loop back into the (still-empty) cache.
+        # raw C++ array — bypassing our view-routing property, which
+        # would otherwise return the (not yet built) view.
         native_desc = _NATIVE_ARRAY_DESCRIPTORS.get((type(parent), attr))
         if native_desc is None:
             continue
         cxx_array = native_desc.__get__(parent, type(parent))
-        # Pybind11 ``reference_internal`` ties each entry's lifetime to
-        # the C++ array node (owned by the parent), so the Python refs
-        # stay valid for the SoC's life. For multi-dim arrays the
-        # helper walks the nested ``ArrayBase`` chain and flattens to
-        # row-major; the ``ArrayView`` ``shape`` is then the full
-        # multi-dim tuple from ``_ARRAY_PATHS``.
-        elements = _flatten_cxx_array(cxx_array, shape)
+        # Each entry holds ``soc`` so it stays valid for as long as it is
+        # referenced. For multi-dim arrays the helper walks the nested
+        # ``ArrayBase`` chain and flattens to row-major; the ``ArrayView``
+        # ``shape`` is then the full multi-dim tuple from ``_ARRAY_PATHS``.
+        elements = _flatten_cxx_array(cxx_array, shape, soc)
         # SoC-rooted dotted path for :class:`ArrayInfo`. ``rel_path``
         # is the array's path under the SoC (e.g. ``"lut"`` or
         # ``"peripherals.dma.channel"``); join it with the soc instance
@@ -353,7 +349,7 @@ def _wrap_arrays(soc) -> None:
         )
         cache[attr] = view
     if cache:
-        _ARRAY_VIEW_CACHE[id(soc)] = cache
+        soc.__dict__[_ARRAY_VIEWS_ATTR] = cache
 {% endif %}
 
 
@@ -452,6 +448,14 @@ if not getattr({{ soc_name }}_t.attach_master, "__peakrdl_master_enhanced__", Fa
 
     _attach_master.__peakrdl_master_enhanced__ = True
     {{ soc_name }}_t.attach_master = _attach_master
+
+
+# Path indexing (``soc["blk.regs[3].ctrl"]``) on the SoC and every
+# regfile/addrmap class, through the resolver the data backend shares.
+from peakrdl_pybind11.runtime.routing import resolve_path as _peakrdl_resolve_path
+
+for _container_cls in ({{ soc_name }}_t,{% for type in nodes.node_types if type.kind in ("regfile", "addrmap") %} {{ type.cls }},{% endfor %}):
+    _container_cls.__getitem__ = _peakrdl_resolve_path
 
 
 # Generated flag/enum types from SystemRDL fields

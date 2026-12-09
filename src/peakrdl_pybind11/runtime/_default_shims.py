@@ -21,13 +21,14 @@ no longer emits them. See ``docs/IDEAL_API_SKETCH.md`` §3.2.
 from __future__ import annotations
 
 import logging
+import operator
 from collections.abc import Callable
 from enum import IntEnum
 from typing import Any
 
 from . import _registry
 from .errors import AccessError, did_you_mean
-from .values import FieldValue, RegisterValue, _normalize_field_meta
+from .values import FieldValue, RegisterValue, _field_range_error, _normalize_field_meta
 
 logger = logging.getLogger("peakrdl_pybind11.runtime.default_shims")
 
@@ -210,7 +211,10 @@ def _enhanced_field_write(original_write: Callable[[Any, int], None]) -> Callabl
             )
         # ``raw`` is signature parity with the register write — for fields
         # the path is identical either way (no FieldValue dispatch).
-        original_write(self, int(value))
+        value = operator.index(value)
+        if not 0 <= value < 1 << self.width:
+            raise _field_range_error(_field_node_path(self), value, self.width)
+        original_write(self, value)
 
     setattr(write, _ENHANCED, True)
     return write
@@ -268,9 +272,11 @@ def _make_write_fields(
                     _field_access_mode(read_ok, False),
                 )
             lsb, width = spec
-            field_mask = ((1 << width) - 1) << lsb
-            combined_mask |= field_mask
-            combined_value |= (int(raw_value) << lsb) & field_mask
+            value = operator.index(raw_value)
+            if not 0 <= value < 1 << width:
+                raise _field_range_error(f"{_field_node_path(self)}.{name}", value, width)
+            combined_mask |= ((1 << width) - 1) << lsb
+            combined_value |= value << lsb
         # Single C++ entry: native RMW under the hood.
         self._native_write_fields(combined_mask, combined_value)
 

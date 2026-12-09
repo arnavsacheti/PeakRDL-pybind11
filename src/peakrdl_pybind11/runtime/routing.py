@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import fnmatch
 import heapq
+import re
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -1047,6 +1048,60 @@ def _find_by_name(soc: Any, name: str) -> list:
         if needle in node_name.lower():
             matches.append(node)
     return matches
+
+
+_PATH_SEGMENT = re.compile(r"([^.\[\]\s]+)((?:\[[^\[\]]*\])*)")
+_PATH_INDEX = re.compile(r"\[([^\[\]]*)\]")
+_NOT_A_NODE = (str, bytes, int, float, bool, type(None))
+
+
+def _attribute_child(node: Any, name: str) -> Any:
+    """Child step for generated (native) trees: a public attribute that is a node."""
+    value = getattr(node, name, None) if not name.startswith("_") else None
+    if callable(value) or isinstance(value, _NOT_A_NODE):
+        raise KeyError(name)
+    return value
+
+
+def resolve_path(root: Any, path: str, child: Callable[[Any, str], Any] = _attribute_child) -> Any:
+    """Return the node at the dotted ``path`` below ``root``; the engine behind ``node["a.b"]``.
+
+    ``path`` is relative to ``root`` and uses the same syntax as attribute
+    access: dot-separated names, each optionally followed by array indices
+    (``"peripherals.uart[0].control"``, ``"grid[1][2]"`` or ``"grid[1, 2]"``;
+    negative indices count from the end). ``child(node, name)`` performs one
+    name step and raises :class:`KeyError` when ``node`` has no such child;
+    the default suits generated modules, the data backend passes its own.
+
+    Raises :class:`KeyError` for an unknown name or an index applied to a
+    node that is not an array, :class:`IndexError` for an index outside the
+    array and :class:`ValueError` for a malformed path. Every message quotes
+    ``path``.
+    """
+    if not isinstance(path, str):
+        raise TypeError(f"node paths are strings, got {type(path).__name__}")
+    node = root
+    for segment in path.split("."):
+        match = _PATH_SEGMENT.fullmatch(segment)
+        if match is None:
+            raise ValueError(f"malformed node path {path!r}")
+        name, indices = match.groups()
+        try:
+            node = child(node, name)
+        except KeyError:
+            raise KeyError(f"{path!r}: no child {name!r}") from None
+        for group in _PATH_INDEX.findall(indices):
+            try:
+                index = tuple(int(part) for part in group.split(","))
+            except ValueError:
+                raise ValueError(f"malformed index [{group}] in node path {path!r}") from None
+            try:
+                node = node[index[0] if len(index) == 1 else index]
+            except IndexError as exc:
+                raise IndexError(f"{path!r}: index [{group}] out of range") from exc
+            except (TypeError, KeyError):
+                raise KeyError(f"{path!r}: {name!r} is not an array") from None
+    return node
 
 
 def _bound_walk(soc: Any) -> Callable[..., Iterator[Any]]:

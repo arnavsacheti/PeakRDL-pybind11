@@ -69,6 +69,11 @@ The name ``write`` is intentional on a field: it is named to read clearly
 without lying about the cost. If you want to update several fields without
 paying for one RMW per field, use ``reg.modify(**fields)``.
 
+A field value must fit the field: ``field.write(v)`` and ``reg.modify(**fields)``
+raise ``ValueError`` naming the field, its width and the valid ``[0, max]``
+range when ``v`` is negative or wider than the field, before any bus access.
+The value is never silently masked.
+
 Multi-field atomic update
 -------------------------
 

@@ -652,7 +652,7 @@ These are the planned runtime surfaces, indexed for cross-reference.
      - ``soc.find(addr)``, ``soc.find_by_name(...)``, ``soc.walk(kind="reg")``,
        path-string indexing
      - implemented
-     - ``soc.find`` / ``soc.find_by_name`` / ``soc.walk(kind=…)`` ship via ``runtime/routing.py`` (attached to every SoC by the post-create ``attach_discovery`` hook).
+     - ``soc.find`` / ``soc.find_by_name`` / ``soc.walk(kind=…)`` ship via ``runtime/routing.py`` (attached to every SoC by the post-create ``attach_discovery`` hook). Path-string indexing (``soc["peripherals.uart[0].control"]``) works on the SoC and every regfile/addrmap of both backends through the shared ``routing.resolve_path``.
    * - Metadata namespace
      - ``.info.{address, path, fields, tags, is_volatile, is_interrupt_source,
        precedence, paritycheck, on_read, on_write, alias_kind, reset}``
@@ -740,7 +740,7 @@ These are the planned runtime surfaces, indexed for cross-reference.
      - exhaustive ``.pyi`` with ``Register[FieldDict]``, ``Unpack[TypedDict]``,
        ``Annotated[int, Range(...)]``, ``Literal['rclr']``
      - implemented
-     - All four §17 patterns ship in ``templates/stubs.pyi.jinja``: ``Annotated[int, Range(0, max)]`` per-field write parameters; ``Literal[...]`` field-name overloads; per-register ``_<reg>_Fields(TypedDict)`` with ``write_fields(**fields: Unpack[_<reg>_Fields])`` (the loose ``**fields: int`` form is kept only for zero-field registers); per-axis ``Annotated[int, Range(0, dim-1)]`` tuple-index overloads on multi-dim array ``__getitem__`` (1-D arrays skip the tuple form). Mixed ``int | slice`` tuple overloads aren't emitted — the existing loose ``tuple[int, ...]`` fallback covers them.
+     - All four §17 patterns ship in ``templates/stubs.pyi.jinja``: ``Annotated[int, Range(0, max)]`` per-field write parameters; ``Literal[...]`` field-name overloads; per-register ``_<reg>_Fields(TypedDict)`` with ``write_fields(**fields: Unpack[_<reg>_Fields])`` and the matching ``modify`` overloads ``modify(value, mask, /)`` / ``modify(**fields: Unpack[_<reg>_Fields])`` (the loose ``**fields: int`` form is kept only for zero-field registers); per-axis ``Annotated[int, Range(0, dim-1)]`` tuple-index overloads on multi-dim array ``__getitem__`` (1-D arrays skip the tuple form). Mixed ``int | slice`` tuple overloads aren't emitted — the existing loose ``tuple[int, ...]`` fallback covers them.
    * - Schema export
      - ``schema.json`` reflective tree alongside the generated module
      - implemented
@@ -764,7 +764,7 @@ Errors
    * - Out-of-range field value
      - ``ValueError`` with bit width and valid range
      - implemented
-     - ``runtime/values.py`` (``_coerce_field_value``) raises :class:`ValueError` with the field name, width, and ``[0, max]`` range on every ``modify`` / ``write_fields`` / ``replace``.
+     - ``field.write``, ``reg.modify(**fields)`` / ``reg.write_fields`` and ``RegisterValue.replace`` raise :class:`ValueError` with the field path, width, and ``[0, max]`` range before any bus access, on both backends (``_field_range_error`` in ``runtime/values.py``); a value wider than its field is never masked.
    * - Unknown field name in ``modify``
      - ``AttributeError`` with did-you-mean suggestion
      - implemented
