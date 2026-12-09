@@ -5,7 +5,9 @@ Every test builds a real generated module through ``tests/_generated_build.py``.
 
 from __future__ import annotations
 
+import gc
 import re
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -124,3 +126,33 @@ def test_path_indexing_rejects_unknown_or_malformed_paths(
     root = soc if backend == "native" else data_soc
     with pytest.raises(error, match=re.escape(repr(path))):
         root[path]
+
+
+def test_array_views_belong_to_their_soc(module: Any) -> None:
+    first, second = module.create(), module.create()
+    first_master, second_master = module.MockMaster(), module.MockMaster()
+    first.attach_master(first_master)
+    second.attach_master(second_master)
+    assert first.lut is first.lut
+    assert first.lut is not second.lut
+    second.lut[1].write(0x22)
+    first.lut[1].write(0x11)
+    assert first_master.read(0x4, 4) == 0x11
+    assert second_master.read(0x4, 4) == 0x22
+
+
+def test_array_views_do_not_outlive_their_soc(module: Any) -> None:
+    soc = module.create()
+    soc.attach_master(module.MockMaster())
+    view = soc.lut
+    entry = view[2]
+    alive = weakref.ref(soc)
+    del soc, view
+    gc.collect()
+    # An entry held by the caller keeps the SoC that owns its storage alive.
+    assert alive() is not None
+    entry.write(0x33)
+    assert entry.read(raw=True) == 0x33
+    del entry
+    gc.collect()
+    assert alive() is None
