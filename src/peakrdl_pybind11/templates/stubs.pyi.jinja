@@ -236,12 +236,13 @@ class RegisterBase:
         """
         ...
 
-    def modify(self, value: int, mask: int) -> None:
+    def modify(self, value: int, mask: int, /) -> None:
         """Read-modify-write operation with mask.
 
         Bits in ``mask`` take ``value``; untouched fields with an ``onwrite``
         side effect get their no-op value; every other bit is written back
-        as read.
+        as read. Each generated register class adds the keyword form
+        ``modify(field=value, ...)`` typed with its own field names.
         """
         ...
 
@@ -420,6 +421,15 @@ class {{ reg | pybind_name }}_t(RegisterBase):
     def read(self, *, raw: Literal[False] = ...) -> {{ _reg_type }}: ...
 
     {% if reg.fields() | list %}
+    @overload
+    def modify(self, value: int, mask: int, /) -> None:
+        """Read-modify-write operation with mask."""
+        ...
+    @overload
+    def modify(self, **fields: Unpack[_{{ reg | pybind_name }}_Fields]) -> None:
+        """Read-modify-write of the named fields in one bus read and write."""
+        ...
+
     def write_fields(self, **fields: Unpack[_{{ reg | pybind_name }}_Fields]) -> None:
         """Atomically write multiple fields in a single read-modify-write.
 
@@ -598,7 +608,7 @@ class _NamedRegisterProtocol(Protocol):
     def read(self, *, raw: Literal[False] = ...) -> RegisterInt: ...
 
     def write(self, value: int, *, raw: bool = ...) -> None: ...
-    def modify(self, value: int, mask: int) -> None: ...
+    def modify(self, value: int, mask: int, /) -> None: ...
     def __enter__(self) -> RegisterBase: ...
     def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None: ...
     def write_only(self) -> RegisterWriteOnlyContext: ...

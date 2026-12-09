@@ -740,7 +740,7 @@ These are the planned runtime surfaces, indexed for cross-reference.
      - exhaustive ``.pyi`` with ``Register[FieldDict]``, ``Unpack[TypedDict]``,
        ``Annotated[int, Range(...)]``, ``Literal['rclr']``
      - implemented
-     - All four §17 patterns ship in ``templates/stubs.pyi.jinja``: ``Annotated[int, Range(0, max)]`` per-field write parameters; ``Literal[...]`` field-name overloads; per-register ``_<reg>_Fields(TypedDict)`` with ``write_fields(**fields: Unpack[_<reg>_Fields])`` (the loose ``**fields: int`` form is kept only for zero-field registers); per-axis ``Annotated[int, Range(0, dim-1)]`` tuple-index overloads on multi-dim array ``__getitem__`` (1-D arrays skip the tuple form). Mixed ``int | slice`` tuple overloads aren't emitted — the existing loose ``tuple[int, ...]`` fallback covers them.
+     - All four §17 patterns ship in ``templates/stubs.pyi.jinja``: ``Annotated[int, Range(0, max)]`` per-field write parameters; ``Literal[...]`` field-name overloads; per-register ``_<reg>_Fields(TypedDict)`` with ``write_fields(**fields: Unpack[_<reg>_Fields])`` and the matching ``modify`` overloads ``modify(value, mask, /)`` / ``modify(**fields: Unpack[_<reg>_Fields])`` (the loose ``**fields: int`` form is kept only for zero-field registers); per-axis ``Annotated[int, Range(0, dim-1)]`` tuple-index overloads on multi-dim array ``__getitem__`` (1-D arrays skip the tuple form). Mixed ``int | slice`` tuple overloads aren't emitted — the existing loose ``tuple[int, ...]`` fallback covers them.
    * - Schema export
      - ``schema.json`` reflective tree alongside the generated module
      - implemented
