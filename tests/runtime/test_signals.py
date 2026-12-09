@@ -238,6 +238,31 @@ class TestPostCreateHook:
         assert sig.description == "reset wire"
         assert sig.tags == {"activehigh": True}
 
+    def test_registry_does_not_outlive_class_or_leak_to_a_reused_id(self) -> None:
+        """A collected SoC class must not leave entries that a new class can inherit.
+
+        ``id()`` keys are recycled after garbage collection, which made
+        ``_attach_signals`` run a dead class's entries against an unrelated SoC.
+        """
+        import gc
+        import weakref
+
+        from peakrdl_pybind11.runtime import signals
+
+        class _Dead:
+            pass
+
+        register_signals(
+            _Dead,
+            [("soc.uart.rst", {"name": "rst", "width": 1, "lsb": 0, "external": False})],
+        )
+        assert _Dead in signals._SIGNAL_REGISTRY
+        alive = weakref.ref(_Dead)
+        del _Dead
+        gc.collect()
+        assert alive() is None
+        assert not [cls for cls in signals._SIGNAL_REGISTRY if cls.__name__ == "_Dead"]
+
     def test_attach_signals_no_op_when_no_entries(self) -> None:
         """SoC classes with no registered signals don't crash the hook."""
 

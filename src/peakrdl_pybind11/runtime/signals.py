@@ -24,6 +24,7 @@ swallows pybind11's ``AttributeError`` for slotted classes silently.
 from __future__ import annotations
 
 import logging
+import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -153,7 +154,11 @@ def attach_to(soc: Any, path: str, signal: Signal) -> None:
 # the registry trivial to populate from Jinja.
 # ---------------------------------------------------------------------------
 
-_SIGNAL_REGISTRY: dict[int, list[tuple[str, dict[str, Any]]]] = {}
+# Keyed by the class itself (weakly): ``id()`` keys are reused once a class is
+# garbage-collected, so a new SoC class could inherit a dead class's signals.
+_SIGNAL_REGISTRY: weakref.WeakKeyDictionary[type, list[tuple[str, dict[str, Any]]]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def register_signals(soc_class: type, entries: list[tuple[str, dict[str, Any]]]) -> None:
@@ -166,7 +171,7 @@ def register_signals(soc_class: type, entries: list[tuple[str, dict[str, Any]]])
     actual ``soc.<root>`` name at create-time.
     """
 
-    _SIGNAL_REGISTRY[id(soc_class)] = list(entries)
+    _SIGNAL_REGISTRY[soc_class] = list(entries)
 
 
 def _strip_root(path: str) -> str:
@@ -187,7 +192,7 @@ def _strip_root(path: str) -> str:
 def _attach_signals(soc: Any) -> None:
     """Post-create hook: attach every registered :class:`Signal` to ``soc``.
 
-    Looks up the per-SoC-class entries by ``id(type(soc))``. For each
+    Looks up the per-SoC-class entries by ``type(soc)``. For each
     entry, strips the leading root segment from the RDL path, constructs
     a frozen :class:`Signal` from the metadata dict, and calls
     :func:`attach_to`.
@@ -198,7 +203,7 @@ def _attach_signals(soc: Any) -> None:
     rest of the post-create chain.
     """
 
-    entries = _SIGNAL_REGISTRY.get(id(type(soc)))
+    entries = _SIGNAL_REGISTRY.get(type(soc))
     if not entries:
         return
     for path_with_root, metadata in entries:
