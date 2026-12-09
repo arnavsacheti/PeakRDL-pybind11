@@ -18,7 +18,8 @@ That is:
   fields and bits that no field describes.
 
 The data backend evaluates :func:`rmw_payload` in
-``datadriven/runtime.py``. The native backend evaluates the same expression in
+``datadriven/runtime.py``, element-wise on NumPy word arrays for array views.
+The native backend evaluates the same expression in
 the generated ``RegisterBase::modify`` using the masks that
 :func:`side_effect_masks` computes for each register type at export time.
 """
@@ -26,6 +27,11 @@ the generated ``RegisterBase::modify`` using the masks that
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import overload
+
+import numpy as np
+
+_Bits = int | np.integer | np.ndarray
 
 #: ``onwrite`` policies whose no-op write value is 1 (write ones to leave alone).
 NEUTRAL_ONE: frozenset[str] = frozenset({"wzs", "wzc", "wzt"})
@@ -52,6 +58,21 @@ def side_effect_masks(fields: Iterable[tuple[int, int, str | None]]) -> tuple[in
     return side_effect_mask, neutral_ones
 
 
-def rmw_payload(current: int, value: int, mask: int, side_effect_mask: int, neutral_ones: int) -> int:
-    """Return the value a read-modify-write puts on the bus (see module docstring)."""
+@overload
+def rmw_payload(current: int, value: int, mask: int, side_effect_mask: int, neutral_ones: int) -> int: ...
+
+
+@overload
+def rmw_payload(
+    current: _Bits, value: np.ndarray, mask: _Bits, side_effect_mask: _Bits, neutral_ones: _Bits
+) -> np.ndarray: ...
+
+
+def rmw_payload(
+    current: _Bits, value: _Bits, mask: _Bits, side_effect_mask: _Bits, neutral_ones: _Bits
+) -> _Bits:
+    """Return the value a read-modify-write puts on the bus (see module docstring).
+
+    NumPy word arrays (with ``np.uint64`` masks) get the same rule element-wise.
+    """
     return (current & ~(mask | side_effect_mask)) | (neutral_ones & ~mask) | (value & mask)

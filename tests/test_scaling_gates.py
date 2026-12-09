@@ -28,6 +28,10 @@ def _row(backend: str, shape: str, n: int, **metrics: float) -> dict:
         ("native", "arrayed", "import_s", 0.002, 0.004, False),
         ("native", "arrayed", "import_s", 0.002, 0.2, True),
         ("native", "replicated", "import_s", 0.003, 0.5, True),
+        # A data-backend array view must not allocate in proportion to the array.
+        ("data", "arrayed", "array_view_peak_bytes", 14_600, 14_800, False),
+        ("data", "arrayed", "array_view_peak_bytes", 14_600, 8_400_000, True),
+        ("data", "replicated", "array_view_peak_bytes", 14_800, 1_000_000, True),
     ],
 )
 def test_fixed_layout_artifact_and_import_growth_fails_the_gate(
@@ -61,3 +65,16 @@ def test_flat_output_outside_schema_must_not_scale_with_instance_paths(bytes_per
     fails = check(rows, None, args)
     assert any(f.startswith("flat: output outside schema.json") for f in fails) is grew
     assert not any(f.startswith("XPASS") for f in fails)
+
+
+@pytest.mark.parametrize("high,grew", [(15.0, False), (40.0, True)])
+def test_array_view_latency_must_not_grow_with_the_array(high: float, grew: bool) -> None:
+    args = argparse.Namespace(
+        backend="data", latency_ratio=1.2, flat_ratio=1.5, regress_ratio=1.5, max_create_s=1.0, max_rss_gb=1.0
+    )
+    rows = [
+        _row("data", "arrayed", 1024, array_view_read_us=14.0, array_view_peak_bytes=14_600),
+        _row("data", "arrayed", 1048576, array_view_read_us=high, array_view_peak_bytes=14_600),
+    ]
+    fails = check(rows, None, args)
+    assert [f.split(" ")[:2] for f in fails] == ([["arrayed:", "array_view_read_us"]] if grew else [])

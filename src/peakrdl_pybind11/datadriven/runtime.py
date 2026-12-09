@@ -2,21 +2,42 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import operator
 from collections.abc import Iterator, Sequence
 from enum import IntEnum
 from pathlib import Path
-from typing import cast, overload
+from types import EllipsisType
+from typing import Literal, NamedTuple, SupportsIndex, cast, overload
 
 import numpy as np
+import numpy.typing as npt
 
 from .._rmw import NEUTRAL_ONE, NO_NEUTRAL, rmw_payload
 from ..masters.base import AccessOp, MasterBase
 from ..runtime.errors import AccessError, NotSupportedError, SideEffectError
+from ..runtime.info import ArrayInfo
 from ..runtime.side_effects import check_read_allowed
 from ..runtime.values import FieldValue, RegisterValue
-from .database import FIELD, MEMORY, ON_READ, ON_WRITE, READ, REGISTER, WRITE, RegisterDatabase, load_database
+from .database import (
+    CONTAINER,
+    FIELD,
+    MEMORY,
+    ON_READ,
+    ON_WRITE,
+    READ,
+    REGISTER,
+    WRITE,
+    RegisterDatabase,
+    load_database,
+)
+
+# Accesses per master read_many/write_many call in bulk I/O.
+_BATCH = 65536
+_KIND_NAMES = {CONTAINER: "container", REGISTER: "register", FIELD: "field", MEMORY: "memory"}
+# walk(kind=...) tokens and the node kind each selects ("array" selects NodeArray views).
+_WALK_KINDS = {"array": -1, "reg": REGISTER, "field": FIELD, "mem": MEMORY}
 
 
 class _Type:
@@ -39,11 +60,20 @@ class _Type:
             else None
         )
         self.children: dict[str, np.void] | None = None
+        # Array-view projections onto each member: its step and the axes it adds.
+        self.members: dict[str, tuple[_Hop, tuple[tuple[int, int], ...]]] = {}
         self.fields: dict[str, _Type] = {}
         self.field_meta: dict[str, dict] = {}
         self.normal_mask = self.write_only_mask = self.zero_neutral = self.unneutral = 0
-        self.side_effect_mask = 0
+        self.side_effect_mask = self.writable_mask = 0
+        # A field's bits in its register; a register's (or memory word's) full width.
+        self.mask = ((1 << self.width) - 1) << self.lsb
+        # Register words in NumPy: unsigned at the register width (a power of two
+        # bytes), object above 64 bits. Only register layouts use it.
+        self.dtype = np.dtype(object)
         if self.kind == REGISTER:
+            if self.width <= 64:
+                self.dtype = np.dtype(f"u{self.width // 8}")
             for name, edge in self._index_children(context).items():
                 field = context.type(int(edge["type"]))
                 self.fields[name] = field
@@ -58,7 +88,8 @@ class _Type:
                     self.on_read = field.on_read
                 if not field.access & WRITE:
                     continue
-                mask = ((1 << field.width) - 1) << field.lsb
+                mask = field.mask
+                self.writable_mask |= mask
                 if field.on_write is None:
                     self.normal_mask |= mask
                     if not field.access & READ:
@@ -85,16 +116,65 @@ class _Type:
         except KeyError:
             raise AttributeError(name) from None
 
+    def writable_field(self, path: str, name: str) -> _Type:
+        """The named software-writable field of this register, or the error ``modify()`` raises."""
+        field = self.fields.get(name)
+        if field is None:
+            raise AttributeError(f"Unknown field {name!r} on {path}")
+        if not field.access & WRITE:
+            raise AccessError(f"{path}.{name}", field.metadata["sw"])
+        return field
+
+    def rmw_read(self, path: str, mask: int, readable: bool) -> bool:
+        """Apply the read-modify-write hazard guards for writing ``mask``; return whether to read first.
+
+        Untouched special-write fields need a neutral value and untouched
+        write-only fields cannot be preserved. The read is skipped when every
+        bit is named or has a write side effect. A destructive read is refused
+        when it would carry over fields software owns; read-only and
+        undescribed bits are then written as zero.
+        """
+        if self.unneutral & ~mask:
+            raise SideEffectError(path, "Untouched write-side-effect fields have no neutral write value")
+        preserve = self.normal_mask & ~mask
+        if preserve & self.write_only_mask:
+            raise AccessError(path, "w", "Cannot preserve untouched write-only fields; use write()")
+        if not self.mask & ~(mask | self.side_effect_mask):
+            return False  # Nothing to carry over as read.
+        if self.on_read:
+            if preserve:
+                raise SideEffectError(path, "Implicit read-modify-write would trigger a read side effect")
+            return False
+        return readable
+
 
 class _Context:
     def __init__(self, database: RegisterDatabase, master: MasterBase | None) -> None:
         self.database, self.master = database, master
         self.types: dict[int, _Type] = {}
+        self._has: dict[tuple[int, str], bool] = {}
 
     def type(self, type_id: int) -> _Type:
         if type_id not in self.types:
             self.types[type_id] = _Type(self, type_id)
         return self.types[type_id]
+
+    def has(self, type_id: int, kind: str) -> bool:
+        """Whether this type is, or holds below it, a ``walk(kind=...)`` match.
+
+        ``"array"`` asks for an arrayed member anywhere below. Answers are per
+        type, so walks skip subtrees (and array elements) that cannot match.
+        """
+        key = (type_id, kind)
+        found = self._has.get(key)
+        if found is None:
+            db = self.database
+            found = int(db.types[type_id]["kind"]) == _WALK_KINDS[kind] or any(
+                (kind == "array" and bool(edge["ndim"])) or self.has(int(edge["type"]), kind)
+                for edge in db.child_rows(type_id)
+            )
+            self._has[key] = found
+        return found
 
     def require_master(self) -> MasterBase:
         if self.master is None:
@@ -168,19 +248,50 @@ class Node:
         for edge in db.child_rows(self._type.id):
             yield self._child(db.strings[int(edge["name"])], edge, cache=False)
 
+    @overload
     def walk(
         self,
         *,
+        kind: Literal["array"],
+        include_fields: bool = ...,
+        include_containers: bool = ...,
+        include_mem: bool = ...,
+    ) -> Iterator[NodeArray]: ...
+
+    @overload
+    def walk(
+        self,
+        *,
+        kind: Literal["reg", "field", "mem"] | None = ...,
+        include_fields: bool = ...,
+        include_containers: bool = ...,
+        include_mem: bool = ...,
+    ) -> Iterator[Node]: ...
+
+    def walk(
+        self,
+        *,
+        kind: str | None = None,
         include_fields: bool = False,
         include_containers: bool = False,
         include_mem: bool = True,
-    ) -> Iterator[Node]:
+    ) -> Iterator[Node | NodeArray]:
         """Depth-first registers and memory windows; never enumerate memory words.
 
         Walking a million elements does not retain a million proxies. Array
         elements are visited in SystemRDL row-major order, with the last index
         varying fastest.
+
+        ``kind`` selects one node kind instead: ``"reg"``, ``"field"``,
+        ``"mem"``, or ``"array"`` for one :class:`NodeArray` per array instance
+        (elements are then only visited to reach arrays nested inside them).
+        Subtrees that cannot hold a match are skipped without expanding them.
         """
+        if kind is None:
+            return self._walk(include_fields, include_containers, include_mem)
+        return self._walk_kind(_walk_token(kind))
+
+    def _walk(self, include_fields: bool, include_containers: bool, include_mem: bool) -> Iterator[Node]:
         if isinstance(self, Register):
             yield self
             if not include_fields:
@@ -195,11 +306,15 @@ class Node:
         elif include_containers:
             yield self
         for child in self._iter_children():
-            yield from child.walk(
-                include_fields=include_fields,
-                include_containers=include_containers,
-                include_mem=include_mem,
-            )
+            yield from child._walk(include_fields, include_containers, include_mem)
+
+    def _walk_kind(self, kind: str) -> Iterator[Node | NodeArray]:
+        if self._type.kind == _WALK_KINDS[kind]:
+            yield self
+        db, context = self.database, self._context
+        for edge in db.child_rows(self._type.id):
+            if (kind == "array" and edge["ndim"]) or context.has(int(edge["type"]), kind):
+                yield from self._child(db.strings[int(edge["name"])], edge, cache=False)._walk_kind(kind)
 
     def find(self, address: int) -> Register | Memory | None:
         """Find a containing register or memory window without expanding arrays."""
@@ -340,8 +455,79 @@ class Node:
         return f"<{type(self).__name__} {self.path} @ {self.address:#x}>"
 
 
+_Key = SupportsIndex | slice | EllipsisType
+_Selection = tuple[int | range, ...]
+
+
+class _Hop(NamedTuple):
+    """A member step of a projected view: ``blk.regs`` takes ``regs`` of every ``blk`` element."""
+
+    name: str
+    ndim: int
+    offset: int
+    descriptor: _Type
+
+
 class NodeArray:
-    """A lazy row-major array; both arr[i][j] and arr[i, j] work."""
+    """A lazy, NumPy-style view of an RDL array.
+
+    ``arr[i][j]`` and ``arr[i, j]`` return the element. Slices (negative
+    steps included), ``...`` and partial index tuples return another view.
+    A view records one ``range`` per axis, so slicing a million-element array
+    is O(1) and creates no element objects; bulk I/O computes the element
+    addresses (base + index * stride) with NumPy.
+
+    Attribute access projects every element onto a member: ``blk.r10`` views
+    register ``r10`` of each ``blk`` element and ``blk.r10.enable`` its field.
+    A member that is an array itself adds its axes: ``blk.regs`` has shape
+    ``blk.shape + regs.shape``. ``arr["name"]`` reaches members whose names
+    collide with this API.
+
+    Register views ``read()``, ``write()`` and ``modify()`` with the access
+    policy, read-modify-write rule and side-effect guards of a scalar
+    :class:`Register`, batched through the master's ``read_many`` /
+    ``write_many`` (``read_many_numpy`` / ``write_many_numpy`` when the master
+    has them). Field views ``read()`` and ``write()``.
+    """
+
+    __slots__ = (
+        "_axes",
+        "_base",
+        "_cache",
+        "_context",
+        "_edge",
+        "_hops",
+        "_line",
+        "_projections",
+        "_root",
+        "_rows",
+        "_select",
+        "_type",
+        "address",
+        "name",
+        "parent",
+        "path",
+        "shape",
+    )
+
+    _context: _Context
+    _edge: np.void  # The array declaration.
+    _root: NodeArray  # The whole declared array; it owns the element cache.
+    _axes: tuple[tuple[int, int], ...]  # (dimension, byte stride) of every axis, fixed ones included.
+    _select: _Selection  # Per axis: a fixed index, or the selected indices.
+    _hops: tuple[_Hop, ...]
+    _type: _Type  # Element layout.
+    _base: int  # Address of the element at index 0 on every axis.
+    _cache: dict[int, Node]  # Declared elements by row-major index.
+    # Row-major indices of a 1-D view without member steps: ``view[i]`` is a cache lookup.
+    _line: range | None
+    _rows: dict[int, NodeArray] | None  # Integer-indexed rows of a declared multi-dim array.
+    _projections: dict[str, NodeArray]
+    name: str
+    address: int  # Address of the first selected element.
+    path: str
+    parent: Node  # The node declaring the array.
+    shape: tuple[int, ...]
 
     def __init__(
         self,
@@ -351,70 +537,590 @@ class NodeArray:
         address: int,
         path: str,
         parent: Node,
-        shape: tuple[int, ...] | None = None,
     ) -> None:
-        self._context, self._edge, self.parent = context, edge, parent
-        self.name, self.address, self.path = name, address, path
-        self.shape = context.database.dimensions(edge) if shape is None else shape
-        self._cache: dict[int, Node | NodeArray] = {}
+        dims = context.database.dimensions(edge)
+        self._context, self._edge, self._root = context, edge, self
+        self._axes = _row_major(dims, int(edge["stride"]))
+        self._select = tuple(range(dim) for dim in dims)
+        self._hops = ()
+        self._type = context.type(int(edge["type"]))
+        self._base = address
+        self._cache = {}
+        self._line = range(dims[0]) if len(dims) == 1 else None
+        self._rows = None if len(dims) == 1 else {}
+        self._projections = {}
+        self.name, self.address, self.path, self.parent, self.shape = name, address, path, parent, dims
+
+    def _view(
+        self,
+        select: _Selection,
+        hops: tuple[_Hop, ...] | None = None,
+        axes: tuple[tuple[int, int], ...] | None = None,
+    ) -> NodeArray:
+        """Another selection of the same declaration, optionally through more member steps."""
+        root = self._root
+        view = object.__new__(NodeArray)
+        view._context, view._edge, view._root = self._context, self._edge, root
+        view._axes = self._axes if axes is None else axes
+        view._select = select
+        view._hops = self._hops if hops is None else hops
+        view._type = view._hops[-1].descriptor if view._hops else root._type
+        view._base = root._base + sum(hop.offset for hop in view._hops)
+        view._cache = root._cache
+        view._line = view._rows = None
+        view._projections = {}
+        view.parent = root.parent
+        view.shape = tuple(len(s) for s in select if isinstance(s, range))
+        view.path, view.name = view._label()
+        view.address = view._base + sum(
+            (s if isinstance(s, int) else s.start) * stride
+            for (_, stride), s in zip(view._axes, select, strict=True)
+        )
+        if len(view.shape) == 1 and not view._hops:
+            inner, flat, step, size = view._axes[-1][1], 0, range(0), 1
+            for (_, stride), s in zip(view._axes, select, strict=True):
+                if isinstance(s, int):
+                    flat += s * (stride // inner)
+                else:
+                    step, size = s, stride // inner
+            view._line = range(flat + step.start * size, flat + step.stop * size, step.step * size)
+        return view
+
+    def _label(self) -> tuple[str, str]:
+        """(path, name): every array level's selection follows its name, as in ``top.blk[1:3].regs[:, 0]``."""
+        root = self._root
+        k = len(root._axes)
+        suffix = _selection_text(self._select[:k], self._axes[:k])
+        path, name = root.path + suffix, root.name + suffix
+        for hop in self._hops:
+            name = hop.name + _selection_text(self._select[k : k + hop.ndim], self._axes[k : k + hop.ndim])
+            path = f"{path}.{name}"
+            k += hop.ndim
+        return path, name
 
     def __len__(self) -> int:
         return self.shape[0]
 
-    def _element(self, index: int, *, cache: bool = True) -> Node | NodeArray:
-        index = operator.index(index)
-        if index < 0:
-            index += len(self)
-        if index < 0 or index >= len(self):
-            raise IndexError(index)
-        if index in self._cache:
-            return self._cache[index]
-        remainder = self.shape[1:]
-        offset = index * math.prod(remainder) * int(self._edge["stride"])
-        name, path = f"{self.name}[{index}]", f"{self.path}[{index}]"
-        if remainder:
-            child = NodeArray(
-                self._context, self._edge, name, self.address + offset, path, self.parent, remainder
-            )
-        else:
-            child = _make_node(
-                self._context, int(self._edge["type"]), name, self.address + offset, path, self.parent
-            )
-        if cache:
-            self._cache[index] = child
-        return child
+    @property
+    def info(self) -> ArrayInfo:
+        """Shape, per-axis byte strides (negative for reversed slices), path and first address."""
+        return ArrayInfo(
+            name=self.name,
+            path=self.path,
+            address=self.address,
+            shape=self.shape,
+            strides=self._strides(),
+            kind="array",
+        )
 
-    def __getitem__(self, index: int | tuple[int, ...]) -> Node | NodeArray:
-        if isinstance(index, tuple):
-            if not index or len(index) > len(self.shape):
-                raise IndexError(index)
-            child: Node | NodeArray = self
-            for part in index:
-                # The rank check ensures every intermediate proxy is an array.
-                child = cast(NodeArray, child)._element(part)
-            return child
-        return self._element(index)
+    @property
+    def stride(self) -> int:
+        """Byte stride between consecutive elements along the last axis."""
+        return self._strides()[-1]
+
+    def _strides(self) -> tuple[int, ...]:
+        return tuple(
+            stride * s.step
+            for (_, stride), s in zip(self._axes, self._select, strict=True)
+            if isinstance(s, range)
+        )
+
+    @overload
+    def __getitem__(self, key: str, /) -> NodeArray: ...
+
+    @overload
+    def __getitem__(self, key: slice | EllipsisType, /) -> NodeArray: ...
+
+    @overload
+    def __getitem__(self, key: SupportsIndex | tuple[_Key, ...], /) -> Node | NodeArray: ...
+
+    def __getitem__(self, key: str | _Key | tuple[_Key, ...], /) -> Node | NodeArray:
+        if type(key) is int:  # The hot path.
+            return self._element(key)
+        if isinstance(key, str):
+            return self._project(key)
+        if isinstance(key, (tuple, slice, EllipsisType)):
+            return self._index(key if isinstance(key, tuple) else (key,), cache=True)
+        return self._element(key)
+
+    def __setitem__(self, key: str | _Key | tuple[_Key, ...], value: npt.ArrayLike, /) -> None:
+        target = self[key]
+        if isinstance(target, NodeArray):
+            target.write(value)
+        elif isinstance(target, (Register, Field)):
+            target.write(cast(int, value))
+        else:
+            raise AttributeError(
+                f"{target.path} is a {_KIND_NAMES[target._type.kind]}; it cannot be assigned"
+            )
+
+    def __getattr__(self, name: str) -> NodeArray:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return self._project(name)
 
     def __iter__(self) -> Iterator[Node | NodeArray]:
         for index in range(len(self)):
             yield self._element(index, cache=False)
 
+    def __contains__(self, item: object) -> bool:
+        """``i in arr`` tests an axis-0 index; ``node in arr`` whether the node is an element."""
+        if isinstance(item, Node):
+            return self._holds(item)
+        if isinstance(item, (int, np.integer)):
+            return 0 <= int(item) < len(self)
+        return False
+
+    def _holds(self, node: Node) -> bool:
+        if node._type is not self._type or node._context is not self._context:
+            return False
+        offset, index = node.address - self._base, []
+        for (_, stride), selected in zip(self._axes, self._select, strict=True):
+            position, offset = divmod(offset, stride)
+            if position != selected if isinstance(selected, int) else position not in selected:
+                return False
+            index.append(position)
+        return offset == 0 and self._resolve(tuple(index), False).path == node.path
+
+    def _element(self, index: SupportsIndex, *, cache: bool = True) -> Node | NodeArray:
+        """``self[index]`` for one integer: the element of a 1-D view, else a view of the rest."""
+        line = self._line
+        if line is not None:
+            try:
+                flat = line[index]
+            except IndexError:
+                raise IndexError(f"index {index} is out of bounds for axis 0 with size {len(line)}") from None
+            except TypeError:
+                raise TypeError(_index_type_error(index)) from None
+            root = self._root
+            element = root._cache.get(flat)
+            return element if element is not None else root._flat_element(flat, cache)
+        rows = self._rows
+        if rows is None:
+            return self._index((index,), cache)
+        try:
+            position = operator.index(index)
+        except TypeError:
+            raise TypeError(_index_type_error(index)) from None
+        dim = self.shape[0]
+        if not -dim <= position < dim:
+            raise IndexError(f"index {position} is out of bounds for axis 0 with size {dim}")
+        position %= dim
+        row = rows.get(position)
+        if row is None:
+            # A declared row is cached like an element, and caches its own rows.
+            row = cast(NodeArray, self._index((position,), cache))
+            if len(row.shape) > 1:
+                row._rows = {}
+            if cache:
+                rows[position] = row
+        return row
+
+    def _index(self, parts: tuple[object, ...], cache: bool) -> Node | NodeArray:
+        select = self._apply(parts)
+        if any(isinstance(s, range) for s in select):
+            return self._view(select)
+        return self._resolve(cast(tuple[int, ...], select), cache)
+
+    def _apply(self, parts: tuple[object, ...]) -> _Selection:
+        """Compose a NumPy-style index (integers, slices, one ``...``) with this view's selection."""
+        free = [axis for axis, s in enumerate(self._select) if isinstance(s, range)]
+        ellipses = [i for i, part in enumerate(parts) if part is Ellipsis]
+        if len(ellipses) > 1:
+            raise IndexError("an index can only have a single ellipsis ('...')")
+        if ellipses:
+            i = ellipses[0]
+            fill = (slice(None),) * max(0, len(free) - len(parts) + 1)
+            parts = (*parts[:i], *fill, *parts[i + 1 :])
+        if len(parts) > len(free):
+            raise IndexError(f"too many indices for array: {len(parts)} for shape {self.shape}")
+        select = list(self._select)
+        for position, (axis, part) in enumerate(zip(free, parts, strict=False)):
+            selected = cast(range, select[axis])
+            if isinstance(part, slice):
+                select[axis] = selected[part]
+                continue
+            try:
+                index = operator.index(cast(SupportsIndex, part))
+            except TypeError:
+                raise TypeError(_index_type_error(part)) from None
+            if not -len(selected) <= index < len(selected):
+                raise IndexError(
+                    f"index {index} is out of bounds for axis {position} with size {len(selected)}"
+                )
+            select[axis] = selected[index]
+        return tuple(select)
+
+    def _resolve(self, index: tuple[int, ...], cache: bool) -> Node:
+        """The element at one index per axis, reached through cached nodes so identity holds."""
+        root = self._root
+        k = len(root._axes)
+        node = root._element_at(index[:k], cache)
+        for hop in self._hops:
+            child = node._child(hop.name, node._type.child(self._context, hop.name), cache=cache)
+            if hop.ndim:
+                child = cast(NodeArray, child)._element_at(index[k : k + hop.ndim], cache)
+                k += hop.ndim
+            node = cast(Node, child)
+        return node
+
+    def _element_at(self, index: Sequence[int], cache: bool) -> Node:
+        """A declared element by full index (whole-declaration views only)."""
+        flat = 0
+        for (dim, _), position in zip(self._axes, index, strict=True):
+            flat = flat * dim + position
+        element = self._cache.get(flat)
+        return element if element is not None else self._flat_element(flat, cache)
+
+    def _flat_element(self, flat: int, cache: bool) -> Node:
+        """Create a declared element from its row-major index (whole-declaration views only)."""
+        index, rest = [], flat
+        for dim, _ in reversed(self._axes):
+            rest, position = divmod(rest, dim)
+            index.append(position)
+        suffix = "".join(f"[{position}]" for position in reversed(index))
+        element = _make_node(
+            self._context,
+            self._type.id,
+            self.name + suffix,
+            self._base + flat * self._axes[-1][1],
+            self.path + suffix,
+            self.parent,
+        )
+        if cache:
+            self._cache[flat] = element
+        return element
+
+    def _elements(self) -> Iterator[Node]:
+        """Every selected element in row-major order (last index fastest), none of them cached."""
+        for index in itertools.product(*(s if isinstance(s, range) else (s,) for s in self._select)):
+            yield self._resolve(index, False)
+
+    def _project(self, name: str) -> NodeArray:
+        view = self._projections.get(name)
+        if view is None:
+            members = self._type.members
+            member = members.get(name)
+            if member is None:
+                edge = self._type._index_children(self._context).get(name)
+                if edge is None:
+                    raise AttributeError(f"{self.path} elements have no member {name!r}")
+                dims = self._context.database.dimensions(edge)
+                hop = _Hop(name, len(dims), int(edge["offset"]), self._context.type(int(edge["type"])))
+                member = members[name] = hop, _row_major(dims, int(edge["stride"]))
+            hop, axes = member
+            view = self._view(
+                self._select + tuple(range(dim) for dim, _ in axes), (*self._hops, hop), self._axes + axes
+            )
+            self._projections[name] = view
+        return view
+
+    def _parent_view(self) -> NodeArray:
+        """The register view holding this field view (fields add no axes)."""
+        return self._view(self._select, self._hops[:-1])
+
+    def _addresses(self) -> np.ndarray:
+        """Element addresses with shape ``self.shape``: base + index * stride on every axis."""
+        base, steps = self._base, []
+        for (_, stride), selected in zip(self._axes, self._select, strict=True):
+            if isinstance(selected, int):
+                base += selected * stride
+            else:
+                indices = np.arange(selected.start, selected.stop, selected.step, dtype=np.int64)
+                steps.append(indices.astype(np.uint64) * np.uint64(stride))
+        addresses = np.full((), base, dtype=np.uint64)
+        for axis, step in enumerate(steps):
+            addresses = addresses + step.reshape([-1 if i == axis else 1 for i in range(len(steps))])
+        return addresses
+
+    def _registers(self, method: str) -> _Type:
+        """This view's register layout; bulk ``method()`` needs register elements."""
+        descriptor = self._type
+        if descriptor.kind != REGISTER:
+            raise AttributeError(
+                f"{self.path} holds {_KIND_NAMES[descriptor.kind]}s: {method}() needs register elements; "
+                "index an element or project onto a register member"
+            )
+        return descriptor
+
+    def read(self) -> np.ndarray:
+        """Read every element in batches; ``uint{regwidth}`` words for registers.
+
+        Field views read their registers and return one-bit fields as
+        ``bool`` and wider fields in the register's dtype. The access policy
+        and the read side-effect guard are those of a scalar read.
+        """
+        descriptor = self._type
+        if descriptor.kind != FIELD:
+            return self._read_words()
+        if not descriptor.access & READ:
+            raise AccessError(self.path, descriptor.metadata["sw"])
+        values = (self._parent_view()._read_words() >> descriptor.lsb) & ((1 << descriptor.width) - 1)
+        return values.astype(bool) if descriptor.width == 1 else values
+
+    def _read_words(self) -> np.ndarray:
+        descriptor = self._registers("read")
+        if not descriptor.access & READ:
+            raise AccessError(self.path, "w" if descriptor.access & WRITE else "na")
+        if descriptor.on_read:
+            check_read_allowed(_ReadGuard(self.path, descriptor.on_read))
+        master = self._context.require_master()
+        words = _bulk_read(master, self._addresses().reshape(-1), descriptor.width // 8, descriptor.dtype)
+        return words.reshape(self.shape)
+
+    def write(self, value: npt.ArrayLike, /) -> None:
+        """Write every element: an integer broadcasts, an array must broadcast to ``shape``.
+
+        Register words are masked to the register width like
+        ``Register.write`` and go out in batches. Field views read-modify-write
+        their registers like ``Field.write``, one batched ``modify()``.
+        """
+        if self._type.kind == FIELD:
+            self._parent_view().modify(**{self._hops[-1].name: value})
+            return
+        descriptor = self._registers("write")
+        if not descriptor.access & WRITE:
+            raise AccessError(self.path, "r" if descriptor.access & READ else "na")
+        if isinstance(value, FieldValue):
+            self.modify(int(value) << value.lsb, value.mask)
+            return
+        master = self._context.require_master()
+        words = _words(value, self.shape, descriptor.width, self.path)
+        _bulk_write(master, self._addresses().reshape(-1), words.reshape(-1), descriptor.width // 8)
+
+    def modify(self, *args: npt.ArrayLike, **fields: npt.ArrayLike) -> None:
+        """Read-modify-write every element like ``Register.modify``: ``(value, mask)`` or ``**fields``.
+
+        Values broadcast to ``shape``, so ``arr.modify(mode=np.arange(len(arr)))``
+        sets per-element values. Access checks and side-effect guards run once,
+        before any bus traffic. The reads then go out as one batch and the
+        writes as the next (per 65,536 elements); with nothing to carry over
+        there is no read.
+        """
+        descriptor = self._registers("modify")
+        if not descriptor.access & WRITE:
+            raise AccessError(self.path, "r" if descriptor.access & READ else "na")
+        dtype = _word_dtype(descriptor.width)
+        if args:
+            if fields or len(args) != 2:
+                raise TypeError("modify() takes either (value, mask) or **fields")
+            values = _words(args[0], self.shape, descriptor.width, self.path)
+            mask = operator.index(cast(SupportsIndex, args[1])) & descriptor.mask
+            if mask & ~descriptor.writable_mask:
+                raise AccessError(self.path, "r", "modify() mask includes non-writable bits")
+        else:
+            if not fields:
+                raise TypeError("modify() takes either (value, mask) or **fields")
+            mask, values = 0, np.zeros(self.shape, dtype=dtype)
+            for name, field_value in fields.items():
+                field = descriptor.writable_field(self.path, name)
+                field_path = f"{self.path}.{name}"
+                values |= _field_values(field_value, self.shape, field.width, field_path, dtype) << field.lsb
+                mask |= field.mask
+        read = descriptor.rmw_read(self.path, mask, bool(descriptor.access & READ))
+        master = self._context.require_master()
+        addresses, values = self._addresses().reshape(-1), values.reshape(-1)
+        bits: list[int | np.integer] = [
+            mask,
+            descriptor.side_effect_mask,
+            descriptor.zero_neutral,
+            descriptor.mask,
+        ]
+        if dtype.kind != "O":
+            bits = [np.uint64(b) for b in bits]
+        mask_bits, side_effects, neutral_ones, word_mask = bits
+        width = descriptor.width // 8
+        for first in range(0, len(values), _BATCH):
+            chunk = addresses[first : first + _BATCH]
+            current = _bulk_read(master, chunk, width, dtype) if read else 0
+            payload = rmw_payload(
+                current, values[first : first + _BATCH], mask_bits, side_effects, neutral_ones
+            )
+            _bulk_write(master, chunk, payload & word_mask, width)
+
+    def structured_read(self) -> np.ndarray:
+        """Read every register once into a structured array with one column per field.
+
+        One-bit fields are ``bool`` columns and wider ones ``uint64``
+        (``object`` above 64 bits), as in the native ``ArrayView.structured_read()``.
+        """
+        fields = self._registers("structured_read").fields
+        words = self._read_words()
+        result = np.empty(
+            self.shape,
+            dtype=[
+                (name, bool if f.width == 1 else np.uint64 if f.width <= 64 else object)
+                for name, f in fields.items()
+            ],
+        )
+        for name, field in fields.items():
+            result[name] = (words >> field.lsb) & ((1 << field.width) - 1)
+        return result
+
+    @overload
     def walk(
         self,
         *,
+        kind: Literal["array"],
+        include_fields: bool = ...,
+        include_containers: bool = ...,
+        include_mem: bool = ...,
+    ) -> Iterator[NodeArray]: ...
+
+    @overload
+    def walk(
+        self,
+        *,
+        kind: Literal["reg", "field", "mem"] | None = ...,
+        include_fields: bool = ...,
+        include_containers: bool = ...,
+        include_mem: bool = ...,
+    ) -> Iterator[Node]: ...
+
+    def walk(
+        self,
+        *,
+        kind: str | None = None,
         include_fields: bool = False,
         include_containers: bool = False,
         include_mem: bool = True,
-    ) -> Iterator[Node]:
-        for child in self:
-            yield from child.walk(
-                include_fields=include_fields,
-                include_containers=include_containers,
-                include_mem=include_mem,
-            )
+    ) -> Iterator[Node | NodeArray]:
+        """``Node.walk`` over every selected element; ``kind="array"`` yields this view first."""
+        if kind is None:
+            return self._walk(include_fields, include_containers, include_mem)
+        return self._walk_kind(_walk_token(kind))
+
+    def _walk(self, include_fields: bool, include_containers: bool, include_mem: bool) -> Iterator[Node]:
+        for element in self._elements():
+            yield from element._walk(include_fields, include_containers, include_mem)
+
+    def _walk_kind(self, kind: str) -> Iterator[Node | NodeArray]:
+        if kind == "array":
+            yield self
+        if self._context.has(self._type.id, kind):
+            for element in self._elements():
+                yield from element._walk_kind(kind)
 
     def __repr__(self) -> str:
         return f"<NodeArray {self.path} shape={self.shape}>"
+
+
+def _row_major(dims: tuple[int, ...], stride: int) -> tuple[tuple[int, int], ...]:
+    """(dimension, byte stride) per axis of a row-major array whose last axis steps by ``stride``."""
+    return tuple((dim, stride * math.prod(dims[axis + 1 :])) for axis, dim in enumerate(dims))
+
+
+def _selection_text(select: Sequence[int | range], axes: Sequence[tuple[int, int]]) -> str:
+    """Index suffix of one array level: '' when whole, '[1][2]' for one element, else '[1:3, ::2]'."""
+    parts = list(select)
+    while parts and parts[-1] == range(axes[len(parts) - 1][0]):
+        parts.pop()
+    if all(isinstance(part, int) for part in parts):
+        return "".join(f"[{part}]" for part in parts)
+    texts = [
+        str(part) if isinstance(part, int) else _range_text(part, axes[axis][0])
+        for axis, part in enumerate(parts)
+    ]
+    return f"[{', '.join(texts)}]"
+
+
+def _range_text(selected: range, dim: int) -> str:
+    """Slice text of one axis selection without default bounds: ':', '2:5', '::-1'."""
+    step = selected.step
+    start = "" if selected.start == (0 if step > 0 else dim - 1) else selected.start
+    stop = "" if (selected.stop >= dim if step > 0 else selected.stop < 0) else selected.stop
+    return f"{start}:{stop}" if step == 1 else f"{start}:{stop}:{step}"
+
+
+def _index_type_error(key: object) -> str:
+    return (
+        "array indices must be integers, slices, '...', tuples of those or member names; "
+        f"got {type(key).__name__}"
+    )
+
+
+def _walk_token(kind: str) -> str:
+    token = kind.lower()
+    if token not in _WALK_KINDS:
+        raise ValueError(f"walk(kind={kind!r}): expected None or one of {', '.join(map(repr, _WALK_KINDS))}")
+    return token
+
+
+def _word_dtype(width: int) -> np.dtype:
+    """Working dtype for register words: uint64, or Python ints above 64 bits."""
+    return np.dtype(object) if width > 64 else np.dtype(np.uint64)
+
+
+def _integers(values: npt.ArrayLike, shape: tuple[int, ...], path: str) -> np.ndarray:
+    """``values`` broadcast to ``shape``: a fixed-width integer array or an object array of ints."""
+    array = np.asarray(values)
+    if array.dtype.kind not in "biuO":
+        # NumPy infers float64 for lists mixing negative and above-int64 ints; keep those exact.
+        if isinstance(values, np.ndarray) or array.dtype.kind != "f":
+            raise TypeError(f"{path} values must be integers, not {array.dtype}")
+        array = np.asarray(values, dtype=object)
+    if array.dtype.kind == "O":
+        try:
+            exact = [operator.index(value) for value in array.reshape(-1).tolist()]
+        except TypeError:
+            raise TypeError(f"{path} values must be integers") from None
+        array = np.array(exact, dtype=object).reshape(array.shape)
+    try:
+        return np.broadcast_to(array, shape)
+    except ValueError:
+        raise ValueError(f"{path}: cannot broadcast values of shape {array.shape} to {shape}") from None
+
+
+def _words(values: npt.ArrayLike, shape: tuple[int, ...], width: int, path: str) -> np.ndarray:
+    """Register words as ``Register.write`` makes them: ``int(value) & mask`` (negative values wrap)."""
+    array = _integers(values, shape, path)
+    mask = (1 << width) - 1
+    if width > 64 or array.dtype.kind == "O":
+        words = np.array([int(value) & mask for value in array.reshape(-1).tolist()], dtype=object)
+        return words.reshape(shape).astype(_word_dtype(width))
+    return array.astype(np.uint64) & np.uint64(mask)
+
+
+def _field_values(
+    values: npt.ArrayLike, shape: tuple[int, ...], width: int, path: str, dtype: np.dtype
+) -> np.ndarray:
+    """Field values for ``modify()``: ValueError unless each is an unsigned ``width``-bit integer."""
+    array = _integers(values, shape, path)
+    if array.size:
+        if array.dtype.kind == "O":
+            low, high = min(array.reshape(-1).tolist()), max(array.reshape(-1).tolist())
+        else:
+            low, high = int(array.min()), int(array.max())
+        if low < 0 or high >= 1 << width:
+            raise ValueError(f"{path} requires an unsigned {width}-bit value")
+    return array.astype(dtype)
+
+
+def _bulk_read(master: MasterBase, addresses: np.ndarray, width: int, dtype: np.dtype) -> np.ndarray:
+    """Read ``width``-byte words at ``addresses`` in order, ``_BATCH`` per master call."""
+    result = np.empty(len(addresses), dtype=dtype)
+    fast = getattr(master, "read_many_numpy", None) if dtype.kind != "O" else None
+    for first in range(0, len(addresses), _BATCH):
+        chunk = addresses[first : first + _BATCH]
+        if callable(fast):
+            values = fast(chunk, np.full(len(chunk), width, dtype=np.uint32))
+        else:
+            values = master.read_many([AccessOp(address, 0, width) for address in chunk.tolist()])
+        result[first : first + len(chunk)] = values
+    return result
+
+
+def _bulk_write(master: MasterBase, addresses: np.ndarray, values: np.ndarray, width: int) -> None:
+    """Write ``width``-byte words in address-list order, ``_BATCH`` per master call."""
+    fast = getattr(master, "write_many_numpy", None) if values.dtype.kind != "O" else None
+    for first in range(0, len(addresses), _BATCH):
+        chunk, payload = addresses[first : first + _BATCH], values[first : first + _BATCH]
+        if callable(fast):
+            fast(chunk, payload, np.full(len(chunk), width, dtype=np.uint32))
+        else:
+            master.write_many(
+                [AccessOp(a, v, width) for a, v in zip(chunk.tolist(), payload.tolist(), strict=True)]
+            )
 
 
 class Memory(Node):
@@ -688,47 +1394,24 @@ class Register(Node):
             if fields or len(args) != 2:
                 raise TypeError("modify() takes either (value, mask) or **fields")
             value, mask = (operator.index(v) & self._mask for v in args)
-            writable = 0
-            for field in descriptor.fields.values():
-                if field.access & WRITE:
-                    writable |= ((1 << field.width) - 1) << field.lsb
-            if mask & ~writable:
+            if mask & ~descriptor.writable_mask:
                 raise AccessError(self.path, "r", "modify() mask includes non-writable bits")
         else:
             if not fields:
                 raise TypeError("modify() takes either (value, mask) or **fields")
             value = mask = 0
             for name, field_value in fields.items():
-                if name not in descriptor.fields:
-                    raise AttributeError(f"Unknown field {name!r} on {self.path}")
-                field = descriptor.fields[name]
-                if not field.access & WRITE:
-                    raise AccessError(f"{self.path}.{name}", field.metadata["sw"])
+                field = descriptor.writable_field(self.path, name)
                 field_value = operator.index(field_value)
                 if field_value < 0 or field_value >= 1 << field.width:
                     raise ValueError(f"{self.path}.{name} requires an unsigned {field.width}-bit value")
                 mask |= ((1 << field.width) - 1) << field.lsb
                 value |= field_value << field.lsb
-        if descriptor.unneutral & ~mask:
-            raise SideEffectError(self.path, "Untouched write-side-effect fields have no neutral write value")
-        preserve = descriptor.normal_mask & ~mask
-        if preserve & descriptor.write_only_mask:
-            raise AccessError(self.path, "w", "Cannot preserve untouched write-only fields; use write()")
+        read = descriptor.rmw_read(self.path, mask, self.is_readable)
         master = self._context.require_master()
-        side_effects = descriptor.side_effect_mask
-        current = 0
-        if self._mask & ~(mask | side_effects):  # Something to carry over as read.
-            if descriptor.on_read:
-                # A destructive read is only worth refusing for fields software
-                # owns; read-only and undescribed bits are then written as zero.
-                if preserve:
-                    raise SideEffectError(
-                        self.path, "Implicit read-modify-write would trigger a read side effect"
-                    )
-            elif self.is_readable:
-                current = master.read(self.address, self._width_bytes)
-        payload = rmw_payload(current, value, mask, side_effects, descriptor.zero_neutral) & self._mask
-        master.write(self.address, payload, self._width_bytes)
+        current = master.read(self.address, self._width_bytes) if read else 0
+        payload = rmw_payload(current, value, mask, descriptor.side_effect_mask, descriptor.zero_neutral)
+        master.write(self.address, payload & self._mask, self._width_bytes)
 
     def write_fields(self, **fields: int) -> None:
         self.modify(**fields)
