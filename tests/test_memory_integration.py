@@ -3,15 +3,14 @@ Comprehensive integration test for memory types
 This test generates code, attempts to build it, and verify the Python list-like interface works
 """
 
-import importlib
 import os
-import shutil
 import subprocess
-import sys
 import tempfile
 
 import pytest
 from systemrdl import RDLCompiler
+
+from tests._generated_build import build_generated_module
 
 # Try to import the exporter
 try:
@@ -92,39 +91,34 @@ class TestMemoryIntegration:
                 descriptor_content = f.read()
             
             assert 'class MemoryBase' in descriptor_content
-            assert 'class integration_test__ctrl_mem_t' in descriptor_content
-            assert 'MemoryBase<integration_test__ctrl_mem__entry_t>' in descriptor_content
-            
-            # MemoryBase supplies the entry name, relative offset and
-            # metadata index instead of baking them into its shared type.
+            # One word-window class per memory type: geometry and access are
+            # baked in, the declared register is a member at its RDL offset.
+            assert 'class integration_test__ctrl_mem_t : public MemoryBase' in descriptor_content
+            assert '64, 4, 4, 32,' in descriptor_content
+            assert 'integration_test__ctrl_mem__entry_t entry{"entry", offset_, 0x0, index_base_ + 1};' in descriptor_content
+            # The parent supplies the instance name, offset and index.
+            assert 'integration_test__ctrl_mem_t ctrl_mem{"ctrl_mem", offset_, 0x1000, 0};' in descriptor_content
             assert 'integration_test__ctrl_mem__entry_t(const std::string& name, uint64_t base_offset,' in descriptor_content
             assert 'RegisterBase(name, base_offset, relative_offset, 4, metadata_index)' in descriptor_content
-            assert '"entry", 0x0,' in descriptor_content
-            assert '"ctrl_mem", base_offset' in descriptor_content
-            assert '0x1000,' in descriptor_content
             
-            # Verify bindings content has memory interface
+            # Verify bindings content has the word-window interface
             with open(os.path.join(tmpdir, 'integration_test_bindings.cpp')) as f:
                 bindings_content = f.read()
             
-            # Verify Python list-like interface bindings
-            assert 'def("__len__"' in bindings_content
-            assert 'def("__getitem__"' in bindings_content
-            assert 'def("__iter__"' in bindings_content
-            
-            # Verify slice support with proper lambda
-            assert 'py::slice slice' in bindings_content
-            assert 'slice.compute' in bindings_content
+            assert 'py::class_<integration_test__ctrl_mem_t, MemoryBase>' in bindings_content
+            for method in ('__len__', '__getitem__', '__setitem__', 'read_block', 'write_block'):
+                assert f'def("{method}"' in bindings_content
             
             # Verify stubs have proper typing
             with open(os.path.join(tmpdir, '__init__.pyi')) as f:
                 stub_content = f.read()
             
-            assert 'class integration_test__ctrl_mem_t' in stub_content
-            assert 'def __len__(self) -> int:' in stub_content
-            assert 'def __getitem__(self, index: int) -> integration_test__ctrl_mem__entry_t:' in stub_content
-            assert 'def __getitem__(self, index: slice) -> list[integration_test__ctrl_mem__entry_t]:' in stub_content
-            assert 'def __iter__(self) -> Iterator[integration_test__ctrl_mem__entry_t]:' in stub_content
+            assert 'class integration_test__ctrl_mem_t(MemoryBase):' in stub_content
+            # The declared register is annotated with its named-type protocol.
+            assert 'entry: ControlRegT' in stub_content
+            assert 'def __getitem__(self, index: int) -> int: ...' in stub_content
+            assert 'def __getitem__(self, index: slice) -> MemView: ...' in stub_content
+            assert 'def __iter__(self) -> Iterator[int]: ...' in stub_content
     
     def test_memory_bindings_syntax_valid(self):
         """Verify generated C++ code has valid syntax (at least compiles headers)"""
@@ -214,37 +208,9 @@ addrmap arrayed_entry_soc {
 
 
 @pytest.mark.integration
-def test_scalar_memory_with_arrayed_entry_register_maps_every_word(tmp_path):
-    """A memory's arrayed register declaration types its words; it is no attribute."""
-    if shutil.which("cmake") is None:
-        pytest.skip("cmake is unavailable")
-    pybind11 = pytest.importorskip("pybind11")
-    source = tmp_path / "arrayed_entry.rdl"
-    source.write_text(ARRAYED_ENTRY_RDL)
-    rdl = RDLCompiler()
-    rdl.compile_file(str(source))
-    output = tmp_path / "out"
-    Pybind11Exporter().export(rdl.elaborate().top, str(output), soc_name="arrayed_entry_soc")
-    prefixes = (pybind11.get_cmake_dir(), os.environ.get("CMAKE_PREFIX_PATH"))
-    env = {**os.environ, "CMAKE_PREFIX_PATH": os.pathsep.join(p for p in prefixes if p)}
-    for command in (
-        ["cmake", "-S", str(output), "-B", str(output / "build"), f"-DPython_EXECUTABLE={sys.executable}"],
-        ["cmake", "--build", str(output / "build"), "--config", "Release"],
-    ):
-        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=600)
-        assert result.returncode == 0, result.stdout + result.stderr
-    extension = next(
-        path
-        for path in (output / "build").rglob("_arrayed_entry_soc_native*")
-        if path.suffix in (".so", ".pyd")
-    )
-    shutil.copy2(extension, output / "arrayed_entry_soc" / extension.name)
-    sys.path.insert(0, str(output))
-    try:
-        module = importlib.import_module("arrayed_entry_soc")
-    finally:
-        sys.path.remove(str(output))
-
+def test_scalar_memory_with_arrayed_register_maps_every_word(tmp_path):
+    """Every word of the memory is addressable; its arrayed register is a native array attribute."""
+    module = build_generated_module(tmp_path, ARRAYED_ENTRY_RDL, "arrayed_entry_soc")
     soc = module.create()
     store = {}
     soc.attach_master(
@@ -253,7 +219,10 @@ def test_scalar_memory_with_arrayed_entry_register_maps_every_word(tmp_path):
             lambda address, value, width: store.__setitem__(address, value),
         )
     )
-    assert [entry.offset for entry in soc.ram] == [0x100 + 4 * i for i in range(8)]
-    soc.ram[3].write(0x55)
-    assert store == {0x10C: 0x55}
-    assert int(soc.ram[3].read()) == 0x55
+    for index in range(8):
+        soc.ram[index] = index + 1
+    assert store == {0x100 + 4 * index: index + 1 for index in range(8)}
+    assert [soc.ram[index] for index in range(8)] == list(range(1, 9))
+    assert [reg.offset for reg in soc.ram.regs] == [0x100, 0x104]
+    soc.ram.regs[1].write(0x55)
+    assert soc.ram[1] == 0x55

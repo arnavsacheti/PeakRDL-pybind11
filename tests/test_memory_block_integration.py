@@ -47,9 +47,9 @@ class TestMemoryBlock:
         read_back = soc.data_mem.read_block(0, n)
         assert list(read_back) == values
 
-        # Per-entry read agrees (sanity).
+        # Per-word read agrees (sanity).
         for i in range(n):
-            assert int(soc.data_mem[i].read()) == values[i]
+            assert soc.data_mem[i] == values[i]
 
         # Partial range.
         assert list(soc.data_mem.read_block(8, 4)) == values[8:12]

@@ -150,27 +150,24 @@ class TestArrayDescriptorEmission:
         assert "ArrayBase<simple_array_soc__lut_t>" in desc
 
     def test_array_constructor_uses_stride_and_size(self, tmp_path: Path) -> None:
-        """The ctor passes (size=8, stride=4) to ``ArrayBase``."""
+        """The class bakes (size=8, stride=4); the parent supplies name and offset."""
         out = _export(SIMPLE_ARRAY_RDL, tmpdir=tmp_path)
         desc = (out / "simple_array_soc_descriptors.hpp").read_text()
-        # The single-arg constructor pre-fills (name, base, rel, size, stride).
-        assert '"lut", base_offset,' in desc
-        assert "0x100," in desc  # relative offset of the array base.
-        assert "8, 4" in desc  # num_entries, stride bytes
+        assert "(name, base_offset, relative_offset,\n              8, 4, name, index_base)" in desc
+        assert 'lut{"lut", offset_, 0x100, 0};' in desc  # relative offset of the array base.
 
     def test_array_supplies_entry_instance_data(self, tmp_path: Path) -> None:
-        """ArrayBase supplies the name and zero relative offset to shared entries."""
+        """ArrayBase supplies the name, zero relative offset and shared index to entries."""
         out = _export(SIMPLE_ARRAY_RDL, tmpdir=tmp_path)
         desc = (out / "simple_array_soc_descriptors.hpp").read_text()
         assert "RegisterBase(name, base_offset, relative_offset, 4, metadata_index)" in desc
-        assert "entries_.emplace_back(name, base, 0, index)" in desc
-        assert '"lut", 0)' in desc
+        assert "entries_.emplace_back(entry_name, offset_ + i * stride, 0, index_base)" in desc
 
     def test_parent_instantiates_array_type(self, tmp_path: Path) -> None:
         """The SoC class member is typed ``<entry>_array_t`` not ``<entry>_t``."""
         out = _export(SIMPLE_ARRAY_RDL, tmpdir=tmp_path)
         desc = (out / "simple_array_soc_descriptors.hpp").read_text()
-        assert "simple_array_soc__lut_array_t lut{offset_};" in desc
+        assert 'simple_array_soc__lut_array_t lut{"lut", offset_, 0x100, 0};' in desc
 
     def test_forward_declaration_emitted(self, tmp_path: Path) -> None:
         """The array class is forward-declared at the top of the header."""
@@ -381,13 +378,12 @@ class TestRegfileArrayDescriptorEmission:
         assert "ArrayBase<rf_array_soc__channel_t>" in desc
 
     def test_regfile_array_constructor_uses_stride_and_size(self, tmp_path: Path) -> None:
-        """The ctor passes ``(num_entries=4, stride=8)`` to ``ArrayBase``."""
+        """The class bakes ``(num_entries=4, stride=8)``; the parent supplies name and offset."""
         out = _export(REGFILE_ARRAY_RDL, soc_name="rf_array_soc", tmpdir=tmp_path)
         desc = (out / "rf_array_soc_descriptors.hpp").read_text()
-        assert '"channel", base_offset,' in desc
-        assert "0x100," in desc
+        assert 'channel{"channel", offset_, 0x100, 0};' in desc
         # 4 entries, 8-byte stride.
-        assert "4, 8" in desc
+        assert "4, 8, name, index_base)" in desc
 
     def test_regfile_array_definition_after_entry(self, tmp_path: Path) -> None:
         """``<rf>_array_t`` class body lands *after* its ``<rf>_t`` entry.
@@ -410,18 +406,18 @@ class TestRegfileArrayDescriptorEmission:
         """The SoC class member is ``<rf>_array_t``, not ``<rf>_t``."""
         out = _export(REGFILE_ARRAY_RDL, soc_name="rf_array_soc", tmpdir=tmp_path)
         desc = (out / "rf_array_soc_descriptors.hpp").read_text()
-        assert "rf_array_soc__channel_array_t channel{offset_};" in desc
+        assert 'rf_array_soc__channel_array_t channel{"channel", offset_, 0x100, 0};' in desc
 
     def test_regfile_entry_uses_zero_relative_offset(self, tmp_path: Path) -> None:
-        """Arrayed regfile entry class uses 0 relative offset.
+        """Arrayed regfile entries get a zero relative offset.
 
         ``ArrayBase`` adds ``i*stride`` per entry at construction; the
-        regfile class itself must not carry the static array base.
+        shared regfile class itself carries no static offset.
         """
         out = _export(REGFILE_ARRAY_RDL, soc_name="rf_array_soc", tmpdir=tmp_path)
         desc = (out / "rf_array_soc_descriptors.hpp").read_text()
-        # The arrayed regfile_t ctor passes 0x0 to NodeBase.
-        assert 'NodeBase("channel", base_offset, 0x0)' in desc
+        assert "        : NodeBase(name, base_offset, relative_offset, index_base) {}" in desc
+        assert "entries_.emplace_back(entry_name, offset_ + i * stride, 0, index_base)" in desc
 
 
 class TestRegfileArrayBindingEmission:
@@ -611,14 +607,14 @@ class TestMultiDimRegisterArrayDescriptorEmission:
         assert "4, 32" in desc
 
     def test_2d_outer_carries_inst_name_and_relative_offset(self, tmp_path: Path) -> None:
-        """Outermost ctor pre-fills inst_name + RDL relative offset; inner is anonymous."""
+        """The parent hands the outermost level the inst_name + RDL relative offset; inner is anonymous."""
         out = _export(MULTIDIM_REG_RDL, soc_name="multidim_reg_soc", tmpdir=tmp_path)
         desc = (out / "multidim_reg_soc_descriptors.hpp").read_text()
-        # Outermost: ``"matrix", base_offset, 0x100, ...``.
-        assert '"matrix", base_offset,' in desc
-        assert "0x100" in desc
-        # Inner: ``"", base_offset, 0x0, ...`` — empty name, zero offset.
-        assert '"", base_offset, 0x0' in desc
+        # Outermost: named after the array, offset by the parent.
+        assert 'matrix{"matrix", offset_, 0x100, 0};' in desc
+        assert "ArrayBase<multidim_reg_soc__matrix_inner_0_array_t>(name, base_offset, relative_offset," in desc
+        # Inner: empty name; its entries still receive the array's name.
+        assert 'ArrayBase<multidim_reg_soc__matrix_t>("", base_offset, relative_offset,' in desc
 
     def test_3d_emits_three_array_typedefs(self, tmp_path: Path) -> None:
         """For a 3-D array we get ``inner_0``, ``inner_1``, ``array_t``."""
@@ -650,7 +646,7 @@ class TestMultiDimRegisterArrayDescriptorEmission:
         """
         out = _export(MULTIDIM_REG_RDL, soc_name="multidim_reg_soc", tmpdir=tmp_path)
         desc = (out / "multidim_reg_soc_descriptors.hpp").read_text()
-        assert "multidim_reg_soc__matrix_array_t matrix{offset_};" in desc
+        assert 'multidim_reg_soc__matrix_array_t matrix{"matrix", offset_, 0x100, 0};' in desc
         # No ``inner_0_array_t`` direct member reference in the SoC class.
         soc_class_pos = desc.index("class multidim_reg_soc_t :")
         assert "matrix_inner_0_array_t matrix" not in desc[soc_class_pos:]
@@ -800,10 +796,9 @@ class TestAddrmapArrayDescriptorEmission:
     def test_addrmap_array_constructor_uses_stride_and_size(self, tmp_path: Path) -> None:
         out = _export(ADDRMAP_ARRAY_RDL, soc_name="am_array_soc", tmpdir=tmp_path)
         desc = (out / "am_array_soc_descriptors.hpp").read_text()
-        assert '"blocks", base_offset,' in desc
-        assert "0x100," in desc
+        assert 'blocks{"blocks", offset_, 0x100, 0};' in desc
         # 2 entries, 4-byte stride.
-        assert "2, 4" in desc
+        assert "2, 4, name, index_base)" in desc
 
     def test_addrmap_array_definition_after_entry(self, tmp_path: Path) -> None:
         """``<am>_array_t`` class body lands *after* its ``<am>_t`` entry."""
@@ -817,13 +812,14 @@ class TestAddrmapArrayDescriptorEmission:
         """The SoC class member is ``<am>_array_t``, not ``<am>_t``."""
         out = _export(ADDRMAP_ARRAY_RDL, soc_name="am_array_soc", tmpdir=tmp_path)
         desc = (out / "am_array_soc_descriptors.hpp").read_text()
-        assert "am_array_soc__blocks_array_t blocks{offset_};" in desc
+        assert 'am_array_soc__blocks_array_t blocks{"blocks", offset_, 0x100, 0};' in desc
 
     def test_addrmap_entry_uses_zero_relative_offset(self, tmp_path: Path) -> None:
-        """Arrayed addrmap entry class passes ``0`` to ``NodeBase``."""
+        """Arrayed addrmap entries get a zero relative offset from ``ArrayBase``."""
         out = _export(ADDRMAP_ARRAY_RDL, soc_name="am_array_soc", tmpdir=tmp_path)
         desc = (out / "am_array_soc_descriptors.hpp").read_text()
-        assert 'NodeBase("blocks", base_offset, 0x0)' in desc
+        assert "        : NodeBase(name, base_offset, relative_offset, index_base) {}" in desc
+        assert "entries_.emplace_back(entry_name, offset_ + i * stride, 0, index_base)" in desc
 
 
 class TestAddrmapArrayBindingEmission:

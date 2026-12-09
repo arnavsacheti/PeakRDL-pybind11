@@ -1,9 +1,9 @@
-"""Runtime microbench: per-entry ``mem[i].read()`` vs batched ``read_block``.
+"""Runtime microbench: per-word ``mem[i]`` vs batched ``read_block``.
 
 Builds a tiny SoC with a 1000-entry memory and times a full dump
 through:
 
-  1) ``[mem[i].read() for i in range(1000)]`` - 1000 Python<->C++ hops,
+  1) ``[mem[i] for i in range(1000)]`` - 1000 Python<->C++ hops,
      plus 1000 C++->Python hops into the ``CallbackMaster`` lambda.
   2) ``mem.read_block(0, 1000)`` - 1 Python<->C++ hop, then 1000
      C++->Python hops into the lambda (the default ``read_many``
@@ -78,7 +78,7 @@ def _run_bench(module: Any) -> dict[str, Any]:  # noqa: ANN401
     big_mem = soc.big_mem
 
     def per_entry_read() -> list[int]:
-        return [big_mem[i].read() for i in range(N)]
+        return [big_mem[i] for i in range(N)]
 
     def block_read() -> list[int]:
         return big_mem.read_block(0, N)

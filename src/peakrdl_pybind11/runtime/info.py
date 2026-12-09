@@ -20,7 +20,7 @@ degrades to a defaulted :class:`Info` (useful for stubs and tests).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from types import SimpleNamespace
@@ -586,16 +586,17 @@ else:
            :func:`from_rdl_node`.
         3. Else fall back to a default ``Info``.
 
-        Shared native register types carry an instance-path metadata index.
-        Resolve names and paths through that table, while addresses always
-        come from the live instance (including array entries and relocation).
+        Shared native register and memory types carry an instance-table index.
+        Resolve names and paths through that table (a ``Mapping``), while
+        addresses always come from the live instance (including array entries
+        and relocation).
         """
         meta = getattr(type(node_instance), "__peakrdl_meta__", None)
         if isinstance(meta, dict):
             instances = meta.get("instances", {})
             instance_meta = (
                 instances.get(getattr(node_instance, "_rdl_index", None), meta)
-                if isinstance(instances, dict)
+                if isinstance(instances, Mapping)
                 else meta
             )
             reg_path = instance_meta.get("path", "")

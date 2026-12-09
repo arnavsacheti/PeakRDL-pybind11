@@ -142,7 +142,6 @@ class TestStubUDPNamespace:
         import os
         import tempfile
 
-        from jinja2 import Environment, PackageLoader, select_autoescape
         from systemrdl import RDLCompiler
 
         rdl_src = """
@@ -164,19 +163,7 @@ class TestStubUDPNamespace:
             exporter = Pybind11Exporter()
             nodes = exporter._collect_nodes(root.top)
 
-            env = Environment(
-                loader=PackageLoader("peakrdl_pybind11", "templates"),
-                autoescape=select_autoescape(),
-                trim_blocks=True,
-                lstrip_blocks=True,
-            )
-            env.filters["pybind_name"] = exporter._pybind_name_from_node
-            env.filters["register_type"] = exporter._register_type_name
-            env.filters["safe_id"] = exporter._sanitize_identifier
-            env.filters["named_type"] = exporter._named_type_for_node
-            env.filters["members"] = exporter._members_for_node
-            env.filters["field_encode_members"] = exporter._field_encode_members_for_node
-            template = env.get_template("stubs.pyi.jinja")
+            template = exporter.env.get_template("stubs.pyi.jinja")
             return template.render(
                 soc_name="udp_stub_soc",
                 top_node=root.top,

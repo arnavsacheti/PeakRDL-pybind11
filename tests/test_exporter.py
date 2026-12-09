@@ -553,8 +553,6 @@ addrmap hierarchical_soc {
         ``SIMPLE_RDL`` has ``enable[0:0]`` (width=1 -> max=1) and
         ``mode[2:1]`` (width=2 -> max=3); both must appear.
         """
-        from jinja2 import Environment, PackageLoader, select_autoescape
-
         rdl = RDLCompiler()
         rdl.compile_file(self._write_rdl(SIMPLE_RDL))
         root = rdl.elaborate()
@@ -562,19 +560,7 @@ addrmap hierarchical_soc {
         exporter = Pybind11Exporter()
         nodes = exporter._collect_nodes(root.top)
 
-        env = Environment(
-            loader=PackageLoader("peakrdl_pybind11", "templates"),
-            autoescape=select_autoescape(),
-            trim_blocks=True,
-            lstrip_blocks=True,
-        )
-        env.filters["pybind_name"] = exporter._pybind_name_from_node
-        env.filters["register_type"] = exporter._register_type_name
-        env.filters["safe_id"] = exporter._sanitize_identifier
-        env.filters["named_type"] = exporter._named_type_for_node
-        env.filters["members"] = exporter._members_for_node
-        env.filters["field_encode_members"] = exporter._field_encode_members_for_node
-        template = env.get_template("stubs.pyi.jinja")
+        template = exporter.env.get_template("stubs.pyi.jinja")
         rendered = template.render(
             soc_name="simple_soc",
             top_node=root.top,
@@ -598,8 +584,6 @@ addrmap hierarchical_soc {
         Renders ``stubs.pyi.jinja`` directly (no C++ build) and asserts the
         TypedDict + Unpack signature land for a register with 3 fields.
         """
-        from jinja2 import Environment, PackageLoader, select_autoescape
-
         rdl_src = """
         addrmap unpack_soc {
             reg {
@@ -617,19 +601,7 @@ addrmap hierarchical_soc {
         exporter = Pybind11Exporter()
         nodes = exporter._collect_nodes(root.top)
 
-        env = Environment(
-            loader=PackageLoader("peakrdl_pybind11", "templates"),
-            autoescape=select_autoescape(),
-            trim_blocks=True,
-            lstrip_blocks=True,
-        )
-        env.filters["pybind_name"] = exporter._pybind_name_from_node
-        env.filters["register_type"] = exporter._register_type_name
-        env.filters["safe_id"] = exporter._sanitize_identifier
-        env.filters["named_type"] = exporter._named_type_for_node
-        env.filters["members"] = exporter._members_for_node
-        env.filters["field_encode_members"] = exporter._field_encode_members_for_node
-        template = env.get_template("stubs.pyi.jinja")
+        template = exporter.env.get_template("stubs.pyi.jinja")
         rendered = template.render(
             soc_name="unpack_soc",
             top_node=root.top,
@@ -648,8 +620,6 @@ addrmap hierarchical_soc {
         outermost-array ``__getitem__`` overload set includes a
         per-axis ``tuple[Annotated[int, Range(0, A-1)], ...]`` form.
         """
-        from jinja2 import Environment, PackageLoader, select_autoescape
-
         rdl_src = """
         addrmap matrix_soc {
             reg {
@@ -665,19 +635,7 @@ addrmap hierarchical_soc {
         exporter = Pybind11Exporter()
         nodes = exporter._collect_nodes(root.top)
 
-        env = Environment(
-            loader=PackageLoader("peakrdl_pybind11", "templates"),
-            autoescape=select_autoescape(),
-            trim_blocks=True,
-            lstrip_blocks=True,
-        )
-        env.filters["pybind_name"] = exporter._pybind_name_from_node
-        env.filters["register_type"] = exporter._register_type_name
-        env.filters["safe_id"] = exporter._sanitize_identifier
-        env.filters["named_type"] = exporter._named_type_for_node
-        env.filters["members"] = exporter._members_for_node
-        env.filters["field_encode_members"] = exporter._field_encode_members_for_node
-        template = env.get_template("stubs.pyi.jinja")
+        template = exporter.env.get_template("stubs.pyi.jinja")
         rendered = template.render(
             soc_name="matrix_soc",
             top_node=root.top,

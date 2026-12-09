@@ -494,13 +494,9 @@ class TestTransactions:
 class TestMemory:
     def test_mem_indexing(self, e2e_soc: tuple[Any, Any, Any]) -> None:
         soc, _master, _module = e2e_soc
-        try:
-            soc.ram[10] = 0xDEAD
-            assert soc.ram[10] == 0xDEAD
-        except Exception:
-            pytest.xfail("mem __getitem__/__setitem__ shape not yet aspirational")
+        soc.ram[10] = 0xDEAD
+        assert soc.ram[10] == 0xDEAD
 
-    @pytest.mark.xfail(strict=False, reason="MemView slice wrap not active on generated mem")
     def test_mem_slice_returns_memview(self, e2e_soc: tuple[Any, Any, Any]) -> None:
         soc, _master, _module = e2e_soc
         from peakrdl_pybind11.runtime import MemView
@@ -508,7 +504,6 @@ class TestMemory:
         view = soc.ram[5:10]
         assert isinstance(view, MemView)
 
-    @pytest.mark.xfail(strict=False, reason="MemView.copy() returning ndarray not active")
     def test_mem_slice_copy_returns_ndarray(self, e2e_soc: tuple[Any, Any, Any]) -> None:
         import numpy as np
 

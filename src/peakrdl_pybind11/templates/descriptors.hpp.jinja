@@ -18,7 +18,6 @@
 #include <iomanip>
 #include <unordered_map>
 #include <utility>
-#include <type_traits>
 // POSIX mmap support — used by MmapMaster. Windows ships an alternate
 // mapping API (CreateFileMapping / MapViewOfFile) that we don't wrap
 // today, so MmapMaster is POSIX-only and these headers (plus the class
@@ -50,31 +49,7 @@ class FieldBase;
 // END REGISTER TYPES
 
 // BEGIN INSTANCE CONTAINERS
-
-{% include "descriptors/arrays.hpp.jinja" %}
-
-{% include "descriptors/regfiles.hpp.jinja" %}
-
-{# Regfile-array typedefs land here, *after* ``regfiles.hpp.jinja``.
-   ``ArrayBase<<rf>_t>`` contains ``std::vector<<rf>_t>`` and needs
-   ``<rf>_t`` to be a complete type — forward declarations don't
-   provide ``sizeof``. Register-array typedefs (in ``arrays.hpp.jinja``
-   above) have the same constraint with respect to register entry
-   types, but registers are defined earlier in this file.
-#}
-{% include "descriptors/regfile_arrays.hpp.jinja" %}
-
-{% include "descriptors/memories.hpp.jinja" %}
-
-{% include "descriptors/addrmaps.hpp.jinja" %}
-
-{# Addrmap-array typedefs land here, *after* ``addrmaps.hpp.jinja``.
-   Same complete-type constraint as ``regfile_arrays.hpp.jinja``:
-   ``ArrayBase<<am>_t>`` carries ``std::vector<<am>_t>`` and needs
-   ``<am>_t`` to be complete. Emitted *before* ``top_node.hpp.jinja``
-   so the SoC class can reference ``<am>_array_t`` member types.
-#}
-{% include "descriptors/addrmap_arrays.hpp.jinja" %}
+{% include "descriptors/node_types.hpp.jinja" %}
 
 {% include "descriptors/top_node.hpp.jinja" %}
 // END INSTANCE CONTAINERS

@@ -17,22 +17,24 @@ Overview
 
 .. note::
 
-   This page describes the target memory API. On generated native modules
-   the ``MemView`` surface is a design target
-   (`#156 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/156>`__):
-   ``mem[i]`` returns the entry register, and ``read_block(start, count)`` /
-   ``write_block(start, values)`` are the burst path. Data-backend memory
-   windows (:doc:`backends`) already take ``mem[i]``, ``mem[i:j]`` (NumPy
-   copies, not live views), slice assignment and ``np.asarray(mem)``, and they
-   expose ``depth`` / ``word_width``.
+   Generated native modules implement this page except the buffer protocol
+   and ``result.meta``: ``np.asarray(mem)`` and ``.copy()`` are one-burst
+   snapshots, not live ndarray views. ``mem[i]`` is the word value (earlier
+   releases returned the memory's first register there); registers declared
+   inside a ``mem`` are attributes at their RDL offsets (``soc.ram.entry``),
+   as on the data backend. Arrays of memories (``mem_t banks[2][2]``) index
+   like other RDL arrays. Data-backend memory windows (:doc:`backends`) take
+   the same ``mem[i]`` / slice assignment / ``depth`` / ``word_width`` calls,
+   but their slices are NumPy copies and they have no ``read_into`` or
+   ``window``.
 
 A SystemRDL ``mem`` is a region with no fields - the unit of access is the
 word. The Python wrapper for a ``mem`` node behaves like a typed buffer:
 
 - It is **sliceable** with the usual Python idioms (``mem[i]``,
   ``mem[i:j]``, ``mem[:]``).
-- It is **NumPy-aware** - it implements the buffer protocol and
-  ``__array__``, so ``np.asarray(mem)`` returns a live ndarray view.
+- It is **NumPy-aware** - it implements ``__array__``, so
+  ``np.asarray(mem)`` returns an ndarray snapshot.
 - It is **bus-bound** - the wrapper itself is a descriptor; values are
   produced by reads and accepted by writes.
 

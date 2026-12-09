@@ -62,7 +62,8 @@ def test_reused_and_separate_definitions_share_native_types(tmp_path, options):
     tree = ast.parse((output / "__init__.pyi").read_text())
     classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
     concrete = {name for name in classes if name.endswith("_t") and "__" in name and "array" not in name}
-    assert concrete == {"sharing_soc__left__one_t", "sharing_soc__left_t", "sharing_soc__right_t"}
+    # Structurally identical regfiles (left/right) share one class as well.
+    assert concrete == {"sharing_soc__left__one_t", "sharing_soc__left_t"}
     assert "FirstT" in classes and "SeparateT" in classes
     returns = {
         ast.unparse(node.returns)
@@ -184,7 +185,7 @@ def test_shared_instances_keep_names_addresses_paths_and_storage(dedup_module):
         (soc.scalar, "scalar", 0x300, "register_dedup_soc.scalar"),
         (soc.words[1], "words", 0x404, "register_dedup_soc.words[]"),
         (soc.matrix[1, 1], "matrix", 0x50C, "register_dedup_soc.matrix[][]"),
-        (soc.memory[1], "entry", 0x604, "register_dedup_soc.memory.entry"),
+        (soc.memory.entry, "entry", 0x600, "register_dedup_soc.memory.entry"),
     ]
     shared_type = type(soc.left.one)
     for value, (reg, name, address, path) in enumerate(instances, 1):
