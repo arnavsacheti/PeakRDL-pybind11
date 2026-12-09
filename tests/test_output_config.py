@@ -269,12 +269,34 @@ def test_data_backend_ignores_native_output_profiles(tmp_path: Path, profile: st
     options.output = str(output)
     Exporter().do_export(top, options)
 
-    assert _manifest(output) == {"registers.npz"}
+    assert _manifest(output) == {"registers.npz", "output_soc.py", "output_soc.pyi"}
     soc = load(output, master=MockMaster())
     soc.control.write(1)
     assert soc.control.read() == 1
     soc.control.enable.write(0)
     assert soc.control.read() == 0
+
+
+@pytest.mark.parametrize(
+    "args,cfg,manifest",
+    [
+        (["--soc-name", "chip"], "", {"registers.npz", "chip.py", "chip.pyi"}),
+        (["--no-gen-pyi"], "", {"registers.npz"}),
+        ([], "gen_pyi = false", {"registers.npz"}),
+        (["--gen-pyi", "--output-profile", "minimal"], "gen_pyi = false", {"registers.npz", "output_soc.py", "output_soc.pyi"}),
+    ],
+)
+def test_data_backend_typed_loader_follows_soc_name_and_gen_pyi(
+    tmp_path: Path, args: list[str], cfg: str, manifest: set[str]
+) -> None:
+    cfg_path = tmp_path / "peakrdl.toml"
+    cfg_path.write_text(f"[pybind11]\n{cfg}\n", encoding="utf-8")
+    plugin = Exporter()
+    plugin._load_cfg(load_cfg(str(cfg_path)))
+    options = _parser().parse_args(["--backend", "data", *args])
+    options.output = str(tmp_path / "out")
+    plugin.do_export(_compile(tmp_path), options)
+    assert _manifest(tmp_path / "out") == manifest
 
 
 def test_programmatic_overrides_and_output_config_object(tmp_path: Path) -> None:

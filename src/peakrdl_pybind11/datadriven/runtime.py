@@ -7,7 +7,7 @@ import operator
 from collections.abc import Iterator, Sequence
 from enum import IntEnum
 from pathlib import Path
-from typing import cast, overload
+from typing import Literal, cast, overload
 
 import numpy as np
 
@@ -641,6 +641,15 @@ class Register(Node):
             description=self.description,
         )
 
+    @overload
+    def read(self, *, raw: Literal[True]) -> int: ...
+
+    @overload
+    def read(self, *, raw: Literal[False] = ...) -> RegisterValue: ...
+
+    @overload
+    def read(self, *, raw: bool) -> int | RegisterValue: ...
+
     def read(self, *, raw: bool = False) -> int | RegisterValue:
         if not self.is_readable:
             raise AccessError(self.path, "w" if self.is_writable else "na")
@@ -648,6 +657,15 @@ class Register(Node):
             check_read_allowed(self._read_guard)
         value = self._context.require_master().read(self.address, self._width_bytes)
         return value if raw else self._value(value)
+
+    @overload
+    def peek(self, *, raw: Literal[True]) -> int: ...
+
+    @overload
+    def peek(self, *, raw: Literal[False] = ...) -> RegisterValue: ...
+
+    @overload
+    def peek(self, *, raw: bool) -> int | RegisterValue: ...
 
     def peek(self, *, raw: bool = False) -> int | RegisterValue:
         if not self.is_readable:
@@ -670,7 +688,13 @@ class Register(Node):
             return
         self._context.require_master().write(self.address, int(value) & self._mask, self._width_bytes)
 
-    def modify(self, *args: int, **fields: int) -> None:
+    @overload
+    def modify(self, value: int, mask: int, /) -> None: ...
+
+    @overload
+    def modify(self, /, **fields: int) -> None: ...
+
+    def modify(self, /, *args: int, **fields: int) -> None:
         """Update normal fields or emit special-write masks without unsafe RMW.
 
         A w1c/w1s/w1t field receives literal action bits, not a desired final
@@ -730,7 +754,7 @@ class Register(Node):
         payload = rmw_payload(current, value, mask, side_effects, descriptor.zero_neutral) & self._mask
         master.write(self.address, payload, self._width_bytes)
 
-    def write_fields(self, **fields: int) -> None:
+    def write_fields(self, /, **fields: int) -> None:
         self.modify(**fields)
 
 
@@ -754,6 +778,15 @@ class Field(Node):
         self.is_writable = bool(self._type.access & WRITE)
         self.on_read, self.on_write = self._type.on_read, self._type.on_write
 
+    @overload
+    def read(self, *, raw: Literal[True]) -> int: ...
+
+    @overload
+    def read(self, *, raw: Literal[False] = ...) -> FieldValue: ...
+
+    @overload
+    def read(self, *, raw: bool) -> int | FieldValue: ...
+
     def read(self, *, raw: bool = False) -> int | FieldValue:
         if not self.is_readable:
             raise AccessError(self.path, self._type.metadata["sw"])
@@ -775,6 +808,15 @@ class Field(Node):
 
     def write(self, value: int, *, raw: bool = False) -> None:
         cast(Register, self.parent).modify(**{self.name: value})
+
+    @overload
+    def peek(self, *, raw: Literal[True]) -> int: ...
+
+    @overload
+    def peek(self, *, raw: Literal[False] = ...) -> FieldValue: ...
+
+    @overload
+    def peek(self, *, raw: bool) -> int | FieldValue: ...
 
     def peek(self, *, raw: bool = False) -> int | FieldValue:
         if not self.is_readable:

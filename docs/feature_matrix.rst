@@ -741,6 +741,10 @@ These are the planned runtime surfaces, indexed for cross-reference.
        ``Annotated[int, Range(...)]``, ``Literal['rclr']``
      - implemented
      - All four §17 patterns ship in ``templates/stubs.pyi.jinja``: ``Annotated[int, Range(0, max)]`` per-field write parameters; ``Literal[...]`` field-name overloads; per-register ``_<reg>_Fields(TypedDict)`` with ``write_fields(**fields: Unpack[_<reg>_Fields])`` (the loose ``**fields: int`` form is kept only for zero-field registers); per-axis ``Annotated[int, Range(0, dim-1)]`` tuple-index overloads on multi-dim array ``__getitem__`` (1-D arrays skip the tuple form). Mixed ``int | slice`` tuple overloads aren't emitted — the existing loose ``tuple[int, ...]`` fallback covers them.
+   * - Generated stubs (data backend)
+     - typed ``.pyi`` for build-free databases; ``reveal_type(soc.blk[3].r10)``
+     - implemented
+     - ``datadriven/stubs.py`` writes ``<soc>.py`` and ``<soc>.pyi`` beside ``registers.npz`` (``templates/datadriven_module.pyi.jinja``): one class per structural type, sized by distinct types rather than instances; typed children (``node["name"]`` overloads for keyword and API-colliding names); ``modify``/``write_fields`` keywords limited to writable fields; ``encode`` ``IntEnum`` classes; NumPy-typed memory slices; array classes per element type and rank with ``int``/``slice`` tuple overloads and typed field projections. See :doc:`concepts/backends`.
    * - Schema export
      - ``schema.json`` reflective tree alongside the generated module
      - implemented

@@ -20,7 +20,6 @@ from systemrdl.node import (
 )
 
 from ._node_model import (
-    _RESERVED_WORDS,
     _STUB_RESERVED_NAMES,
     ArrayLevel,
     ChildInfo,
@@ -29,6 +28,7 @@ from ._node_model import (
     Nodes,
     _array_info,
     _empty_nodes,
+    _sanitize_identifier,
 )
 from ._rmw import side_effect_masks
 from .output_config import OutputConfig, OutputProfile
@@ -309,25 +309,8 @@ class Pybind11Exporter:
             logging.getLogger(__name__).exception("post_export plugin failed")
 
     def _sanitize_identifier(self, name: str) -> str:
-        """Sanitize a name to be a valid Python/C++ identifier.
-
-        Replaces non-identifier characters with underscores, prefixes a
-        leading digit, and appends a ``_kw`` suffix to any sanitized
-        name that collides with a Python or C++ reserved word.
-
-        The ``_kw`` suffix (rather than the historical bare ``_``) keeps
-        the disambiguator injective: a user-supplied identifier named
-        ``class_`` and the keyword ``class`` no longer collapse to the
-        same output. Python has no keyword ending in ``_kw``, so the
-        new suffix never produces a fresh collision against a stem
-        that's itself a keyword.
-        """
-        name = re.sub(r"[^a-zA-Z0-9_]", "_", name)
-        if name and name[0].isdigit():
-            name = "_" + name
-        if name in _RESERVED_WORDS:
-            name = name + "_kw"
-        return name or "soc"
+        """Sanitize a name to be a valid Python/C++ identifier (see :func:`_sanitize_identifier`)."""
+        return _sanitize_identifier(name)
 
     def _pybind_name_from_node(self, value: Node | str) -> str:
         """Return a unique, sanitized identifier for a node.
