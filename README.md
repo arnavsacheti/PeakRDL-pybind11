@@ -168,7 +168,7 @@ RDL that uses the exporter's UDPs (`is_flag`, `is_enum`, `flag_disable`, `flag_n
 
 For large register maps, compilation can be slow. PeakRDL-pybind11 emits one C++ class per structural register type and a CMake project that compiles split binding files in parallel, at `-O1` and without LTO by default — see [`COMPILATION_OPTIMIZATIONS.md`](COMPILATION_OPTIMIZATIONS.md) for the measured effect of each option.
 
-Native output profiles and their artifact overrides are ignored when explicit or automatic backend selection chooses `data`; that backend always emits the same `registers.npz` database.
+Native output profiles and their artifact overrides are ignored when explicit or automatic backend selection chooses `data`; that backend emits `registers.npz` plus a typed loader, which `--no-gen-pyi` skips.
 
 The data backend needs no per-chip compile: `peakrdl pybind11 chip.rdl -o out_data --backend data` writes
 `out_data/registers.npz`, which loads directly:
@@ -180,6 +180,8 @@ from peakrdl_pybind11.masters import OpenOCDMaster
 soc = load("out_data", master=OpenOCDMaster())
 values = soc.snapshot()  # policy-checked batched reads, in address order
 ```
+
+The same export writes `out_data/chip.py` and its `chip.pyi` stub: with `out_data` on the import path, `chip.load(master=...)` returns the same proxies, typed down to every register, field, memory, array and `modify(...)` keyword (see [typed access](docs/concepts/backends.rst#typed-access)).
 
 Data-backend memory windows support `soc.ram[i]`, NumPy slices such as
 `soc.ram[0:4096]`, scalar/vector slice assignment, and `ram.read(start, count)` /

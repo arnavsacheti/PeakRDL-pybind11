@@ -432,7 +432,7 @@ def test_cli_data_export_can_load_without_native_artifacts(tmp_path: Path) -> No
     out = tmp_path / "db"
     options = parser.parse_args(["--backend", "data", "-o", str(out)])
     plugin.do_export(root.top, options)
-    assert sorted(path.name for path in out.iterdir()) == ["registers.npz"]
+    assert sorted(path.name for path in out.iterdir()) == ["registers.npz", "top.py", "top.pyi"]
     soc = load(out, master=MockMaster())
     soc.ctrl.lo.write(19)
     assert soc.ctrl.lo.read(raw=True) == 19
