@@ -255,3 +255,16 @@ def test_native_context_keeps_staged_side_effect_bits(native_module: ModuleType)
         ctrl.done.write(1)
         ctrl.mode.write(2)
     assert bus.log == [("R", 0x0, 0x8000_0001), ("W", 0x0, 0x8000_0105)]
+
+
+@pytest.mark.integration
+def test_native_context_writes_back_a_pending_side_effect_bit(native_module: ModuleType) -> None:
+    # Documented in docs/concepts/values_and_io.rst (rmw-context): the exit
+    # write keeps every untouched bit as read, so an unrelated staged write
+    # clears a write-1-to-clear flag that was pending on entry. modify() outside
+    # the context neutralizes it instead (0x8000_0005, see CASES).
+    bus = Bus({0x0: 0x8000_0101})
+    soc = _native_soc(native_module, bus)
+    with soc.ctrl as ctrl:
+        ctrl.mode.write(2)
+    assert bus.log == [("R", 0x0, 0x8000_0101), ("W", 0x0, 0x8000_0105)]

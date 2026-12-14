@@ -136,6 +136,19 @@ def test_readme_python_blocks_compile() -> None:
         assert block.mode == "run" or block.reason, f"README.md:{block.line}: marker needs a reason"
 
 
+def test_readme_exports_the_module_its_examples_import() -> None:
+    """Following the README's Python export must produce the module its examples import.
+
+    The fixture prebuilds ``MyChip`` for every block, so a mismatched ``soc_name``
+    would otherwise still pass."""
+    exported = {name for b in BLOCKS for name in re.findall(r"soc_name=[\"'](\w+)[\"']", b.code)}
+    imported = {
+        name for b in BLOCKS for name in re.findall(r"^\s*(?:from|import)\s+(\w+)", b.code, re.MULTILINE)
+    }
+    assert exported, "README.md has no Python export example"
+    assert exported <= imported, f"README exports {sorted(exported - imported)} but its examples never import them"
+
+
 def _bench_master_class() -> type:
     from peakrdl_pybind11.masters import MockMaster
 

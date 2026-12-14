@@ -261,3 +261,29 @@ def test_memrich_benchmark_shape_builds_natively(tmp_path: Path) -> None:
     native.banks[1][1][1000] = 31
     assert native.banks[1][1][1000] == 31
     assert native.banks[1][0][1000] == 0
+
+
+NARROW_RDL = """
+addrmap narrow {
+    external mem { mementries = 4; memwidth = 12; sw = rw; } ram @ 0x0;
+};
+"""
+
+
+def test_reads_are_masked_to_the_word_width(tmp_path: Path) -> None:
+    # A 12-bit memory is accessed with 2-byte bus words; bits the bus drives
+    # above bit 11 are not part of the word, on either backend.
+    native_dir = tmp_path / "native"
+    native_dir.mkdir()
+    native = build_generated_module(native_dir, NARROW_RDL, "narrow").create()
+    source = tmp_path / "narrow.rdl"
+    source.write_text(NARROW_RDL)
+    compiler = RDLCompiler()
+    compiler.compile_file(str(source))
+    data = create(build_database(compiler.elaborate()))
+    for soc in (native, data):
+        master = RecordingMaster()
+        soc.attach_master(master)
+        master.memory[0x2] = 0xFFFF
+        assert soc.ram[1] == 0xFFF
+        assert [int(v) for v in soc.ram.read_block(0, 2)] == [0, 0xFFF]
