@@ -188,8 +188,9 @@ def reload(soc: _Soc) -> None:
        attribute, else ``__module__`` of the SoC class, walking up to the
        enclosing package that exposes the factory) and call
        :func:`importlib.reload` on it.
-    4. Build a fresh SoC by calling the new module's factory and attach
-       the existing master to it so hardware bus state is preserved.
+    4. Rebuild Python views/hooks on the retained native instance, or
+       replace a Python tree via the factory. Reattach the existing
+       master so hardware bus state is preserved.
     5. Bump the generation counter — *after* a successful reload so a
        failed import does not strand handles in a useless state.
     6. Emit a ``UserWarning`` so the loud-by-default contract is honoured.
@@ -253,13 +254,12 @@ def _resolve_module(soc: _Soc) -> types.ModuleType:
 
 
 def _rebind_soc(soc: _Soc, reloaded_module: types.ModuleType) -> None:
-    """Reconstruct the SoC tree from ``reloaded_module`` and graft it onto ``soc``.
+    """Reinitialize ``soc`` from ``reloaded_module`` without changing its identity.
 
-    The exact factory varies between generated modules; we look for the
-    documented entry points in priority order. Whatever shape the new soc
-    takes, the *old* master is moved across so bus state is preserved.
-    Generated factories take no arguments, so the master is attached to the
-    new SoC afterwards (``attach_master`` when it has one).
+    Native members cannot be replaced through ``__dict__``. Generated modules
+    expose an initializer that rebuilds views and hooks against the retained
+    native storage; Python-only modules can replace their instance dictionary
+    with the factory's tree. Both paths preserve the existing bus master.
     """
 
     factory = _find_factory(reloaded_module)
@@ -273,26 +273,28 @@ def _rebind_soc(soc: _Soc, reloaded_module: types.ModuleType) -> None:
     master = getattr(soc, "master", None)
     if master is None:
         master = getattr(soc, "_peakrdl_master_owner", None)
-    new_soc = factory()
-    attach_master = getattr(new_soc, "attach_master", None)
-    if master is not None and callable(attach_master):
-        attach_master(master)
-
-    # Re-bind: we keep the identity of ``soc`` (callers' references stay
-    # valid) but its internals are wholesale replaced by the new tree.
-    # ``reload`` is reattached afterwards so the bound method is a clean
-    # closure over the new state.
-    new_dict = getattr(new_soc, "__dict__", None)
-    if new_dict is None:
-        raise RuntimeError("reloaded SoC has no __dict__; cannot rebind onto existing instance")
-    soc.__dict__.clear()
-    soc.__dict__.update(new_dict)
-
-    # Bus state preservation contract: even if the new factory built a
-    # different master object (or none), the original master continues to
-    # drive hardware. The §22.6 decision is unconditional on this point.
+    initialize = getattr(reloaded_module, "_initialize_soc", None)
+    if callable(initialize):
+        # Clearing only Python state retains scalar children in native
+        # storage. Every view and closure must bind to that same instance.
+        soc.__dict__.clear()
+        initialize(soc)
+        attach_master = getattr(soc, "attach_master", None)
+    else:
+        new_soc = factory()
+        new_dict = getattr(new_soc, "__dict__", None)
+        if new_dict is None:
+            raise RuntimeError("reloaded SoC has no __dict__; cannot rebind onto existing instance")
+        soc.__dict__.clear()
+        soc.__dict__.update(new_dict)
+        attach_master = getattr(soc, "attach_master", None)
     if master is not None:
-        soc.master = master
+        if callable(attach_master):
+            attach_master(master)
+        if not callable(initialize):
+            # Native SoCs record the current master in their attach hook;
+            # do not add a second master attribute that could go stale.
+            soc.master = master
 
     # ``soc.__dict__.clear()`` removed the previous bound ``reload``; rebind.
     attach_reload(soc)

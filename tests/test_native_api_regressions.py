@@ -9,6 +9,7 @@ import gc
 import re
 import weakref
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from systemrdl import RDLCompiler
 
 from peakrdl_pybind11.datadriven import build_database, create
 from peakrdl_pybind11.masters import MockMaster
+from peakrdl_pybind11.masters.recording_replay import RecordingMaster
 from peakrdl_pybind11.runtime.arrays import ArrayView
 from tests._generated_build import build_generated_module
 
@@ -159,7 +161,42 @@ def test_array_views_do_not_outlive_their_soc(module: Any) -> None:
     assert alive() is None
 
 
-def test_reload_rebuilds_from_the_generated_package(module: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reload_reattaches_scalar_and_array_children_to_the_same_master(
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(module.__file__).parents[1]))
+    soc = module.create()
+    current = RecordingMaster(MockMaster())
+    soc.attach_master(current)
+    soc.blk.ctrl.write(0x5)
+    soc.lut[2].write(0x22)
+    current.events.clear()
+    for _ in range(2):
+        with pytest.warns(UserWarning, match="stale"):
+            soc.reload()
+        assert soc.blk.ctrl.read(raw=True) == 0x5
+        assert soc.lut[2].read(raw=True) == 0x22
+        assert [(event["op"], event["address"]) for event in current.events] == [
+            ("read", 0x100),
+            ("read", 0x8),
+        ]
+        current.events.clear()
+        replacement = RecordingMaster(MockMaster())
+        soc.attach_master(replacement)
+        soc.blk.ctrl.write(0x5)
+        soc.lut[2].write(0x22)
+        assert current.events == []
+        assert [(event["op"], event["address"], event["value"]) for event in replacement.events] == [
+            ("write", 0x100, 0x5),
+            ("write", 0x8, 0x22),
+        ]
+        replacement.events.clear()
+        current = replacement
+
+
+def test_reload_rebuilds_from_the_generated_package(
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # ``importlib.reload`` finds the package through ``sys.path`` like any import.
     monkeypatch.syspath_prepend(str(Path(module.__file__).parents[1]))
     soc = module.create()

@@ -70,7 +70,11 @@ if 'MmapMaster' in dir():
 
 def create():
     """Create a new instance of the {{ soc_name }} register map."""
-    soc = {{ soc_name }}_t()
+    return _initialize_soc({{ soc_name }}_t())
+
+
+def _initialize_soc(soc):
+    """Initialize Python views/hooks on this SoC's own native storage."""
     # Wrap RDL array members in :class:`ArrayView` before any post-create
     # hook fires. Sibling hooks (observers, snapshot tooling, etc.) that
     # walk ``soc`` then see the typed ``ArrayView`` surface for arrayed
