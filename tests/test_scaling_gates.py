@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,9 @@ def test_array_view_probe_reads_one_element_at_every_size(tmp_path: Path, shape:
     assert view.read().shape == (1,)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="benchmarks/scaling.py measures RSS via the POSIX resource module"
+)
 @pytest.mark.parametrize("shape", ["arrayed", "memrich"])
 def test_tail_only_maps_skip_array_view_probe(shape: str) -> None:
     result = measure(shape, 32, False, "python", "data")
