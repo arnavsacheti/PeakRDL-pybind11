@@ -1052,15 +1052,30 @@ def _find_by_name(soc: Any, name: str) -> list:
 
 _PATH_SEGMENT = re.compile(r"([^.\[\]\s]+)((?:\[[^\[\]]*\])*)")
 _PATH_INDEX = re.compile(r"\[([^\[\]]*)\]")
-_NOT_A_NODE = (str, bytes, int, float, bool, type(None))
 
 
 def _attribute_child(node: Any, name: str) -> Any:
-    """Child step for generated (native) trees: a public attribute that is a node."""
-    value = getattr(node, name, None) if not name.startswith("_") else None
-    if callable(value) or isinstance(value, _NOT_A_NODE):
+    """Resolve only declared RDL children, including validated array projections."""
+    from .arrays import ArrayView, _FieldProjection
+
+    target = node
+    if isinstance(node, ArrayView):
+        target = next(node._iter_elements(), None)
+    elif isinstance(node, _FieldProjection):
+        target = next(node._view._iter_elements(), None)
+        for segment in node._path:
+            target = _attribute_child(target, segment)
+    if name.startswith("_") or name not in getattr(type(target), "__peakrdl_children__", ()):
         raise KeyError(name)
-    return value
+    return getattr(node, name)
+
+
+def _is_hierarchy_array(node: Any) -> bool:
+    """Memory word indexing is I/O, not hierarchy traversal."""
+    from ..datadriven.runtime import NodeArray
+    from .arrays import ArrayView
+
+    return isinstance(node, (ArrayView, NodeArray)) or getattr(type(node), "__peakrdl_array__", False)
 
 
 def resolve_path(root: Any, path: str, child: Callable[[Any, str], Any] = _attribute_child) -> Any:
@@ -1095,6 +1110,8 @@ def resolve_path(root: Any, path: str, child: Callable[[Any, str], Any] = _attri
                 index = tuple(int(part) for part in group.split(","))
             except ValueError:
                 raise ValueError(f"malformed index [{group}] in node path {path!r}") from None
+            if not _is_hierarchy_array(node):
+                raise KeyError(f"{path!r}: {name!r} is not an array")
             try:
                 node = node[index[0] if len(index) == 1 else index]
             except IndexError as exc:

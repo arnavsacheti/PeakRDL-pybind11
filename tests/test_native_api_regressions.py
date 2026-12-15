@@ -8,6 +8,7 @@ from __future__ import annotations
 import gc
 import re
 import weakref
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -23,6 +24,9 @@ from tests._generated_build import build_generated_module
 
 pytestmark = pytest.mark.integration
 
+# Native node classes are generated from this test's RDL at runtime.
+_Node = Any
+
 RDL = """
 addrmap regsoc {
     regfile {
@@ -36,29 +40,31 @@ addrmap regsoc {
         } narrow @ 0x4;
     } blk @ 0x100;
     reg { field { sw = rw; hw = r; } data[7:0] = 0; } lut[4] @ 0x0;
+    external mem { mementries = 4; memwidth = 32; sw = rw; } ram @ 0x200;
+    external mem { mementries = 4; memwidth = 32; sw = rw; } banks[2] @ 0x300 += 0x10;
 };
 """
 
 
 @pytest.fixture(scope="module")
-def module(tmp_path_factory: pytest.TempPathFactory) -> Any:
+def module(tmp_path_factory: pytest.TempPathFactory) -> ModuleType:
     return build_generated_module(tmp_path_factory.mktemp("native_api"), RDL, "regsoc")
 
 
 @pytest.fixture
-def soc(module: Any) -> Any:
+def soc(module: ModuleType) -> _Node:
     soc = module.create()
     soc.attach_master(module.MockMaster())
     return soc
 
 
-def test_register_repr_reports_width_in_bits(soc: Any) -> None:
+def test_register_repr_reports_width_in_bits(soc: _Node) -> None:
     assert repr(soc.blk.ctrl) == "<Register 'ctrl' @ 0x0100 (32 bits)>"
     assert repr(soc.blk.narrow) == "<Register 'narrow' @ 0x0104 (16 bits)>"
 
 
 @pytest.fixture
-def data_soc(tmp_path: Path) -> Any:
+def data_soc(tmp_path: Path) -> _Node:
     rdl = tmp_path / "regsoc.rdl"
     rdl.write_text(RDL)
     compiler = RDLCompiler()
@@ -78,7 +84,7 @@ def data_soc(tmp_path: Path) -> Any:
 )
 @pytest.mark.parametrize("value", [8, 9, -1])
 def test_out_of_range_field_write_raises_before_the_bus(
-    backend: str, write: Any, value: int, soc: Any, data_soc: Any
+    backend: str, write: Callable[[_Node, int], None], value: int, soc: _Node, data_soc: _Node
 ) -> None:
     root = soc if backend == "native" else data_soc
     reg = root.blk.ctrl
@@ -89,7 +95,7 @@ def test_out_of_range_field_write_raises_before_the_bus(
 
 
 @pytest.mark.parametrize("backend", ["native", "data"])
-def test_in_range_field_writes_still_land(backend: str, soc: Any, data_soc: Any) -> None:
+def test_in_range_field_writes_still_land(backend: str, soc: _Node, data_soc: _Node) -> None:
     reg = (soc if backend == "native" else data_soc).blk.ctrl
     reg.mode.write(7)
     reg.modify(enable=True)
@@ -97,7 +103,7 @@ def test_in_range_field_writes_still_land(backend: str, soc: Any, data_soc: Any)
 
 
 @pytest.mark.parametrize("backend", ["native", "data"])
-def test_path_indexing_resolves_like_attribute_access(backend: str, soc: Any, data_soc: Any) -> None:
+def test_path_indexing_resolves_like_attribute_access(backend: str, soc: _Node, data_soc: _Node) -> None:
     root = soc if backend == "native" else data_soc
     root["blk.ctrl"].write(0b101)
     assert root.blk.ctrl.read(raw=True) == 0b101
@@ -108,6 +114,8 @@ def test_path_indexing_resolves_like_attribute_access(backend: str, soc: Any, da
     assert root["lut[2].data"].read(raw=True) == 0x5A
     assert len(root["lut"]) == 4
     assert root["lut[-1]"].read(raw=True) == root.lut[3].read(raw=True)
+    if backend == "native":
+        assert list(root["lut.data"].read()) == [0, 0, 0x5A, 0]
 
 
 @pytest.mark.parametrize("backend", ["native", "data"])
@@ -124,14 +132,49 @@ def test_path_indexing_resolves_like_attribute_access(backend: str, soc: Any, da
     ],
 )
 def test_path_indexing_rejects_unknown_or_malformed_paths(
-    backend: str, path: str, error: type[Exception], soc: Any, data_soc: Any
+    backend: str, path: str, error: type[Exception], soc: _Node, data_soc: _Node
 ) -> None:
     root = soc if backend == "native" else data_soc
     with pytest.raises(error, match=re.escape(repr(path))):
         root[path]
 
 
-def test_array_views_belong_to_their_soc(module: Any) -> None:
+@pytest.mark.parametrize("backend", ["native", "data"])
+@pytest.mark.parametrize("path", ["ram[0]", "ram[-1]", "banks[0][0]"])
+def test_path_indexing_memory_words_never_accesses_the_bus(
+    backend: str, path: str, soc: _Node, data_soc: _Node
+) -> None:
+    root = soc if backend == "native" else data_soc
+    master = RecordingMaster(MockMaster())
+    root.attach_master(master)
+    try:
+        with pytest.raises(KeyError, match=re.escape(repr(path))):
+            root[path]
+    finally:
+        assert master.events == []
+
+
+@pytest.mark.parametrize("backend", ["native", "data"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "lut.nope",
+        "lut.data.nope",
+        "lut.info",
+        "blk.ctrl.info",
+        "blk.ctrl.mode.info",
+        "blk.ctrl.mode.bits",
+    ],
+)
+def test_path_indexing_only_returns_declared_children(
+    backend: str, path: str, soc: _Node, data_soc: _Node
+) -> None:
+    root = soc if backend == "native" else data_soc
+    with pytest.raises(KeyError, match=re.escape(repr(path))):
+        root[path]
+
+
+def test_array_views_belong_to_their_soc(module: ModuleType) -> None:
     first, second = module.create(), module.create()
     first_master, second_master = module.MockMaster(), module.MockMaster()
     first.attach_master(first_master)
@@ -144,7 +187,7 @@ def test_array_views_belong_to_their_soc(module: Any) -> None:
     assert second_master.read(0x4, 4) == 0x22
 
 
-def test_array_views_do_not_outlive_their_soc(module: Any) -> None:
+def test_array_views_do_not_outlive_their_soc(module: ModuleType) -> None:
     soc = module.create()
     soc.attach_master(module.MockMaster())
     view = soc.lut

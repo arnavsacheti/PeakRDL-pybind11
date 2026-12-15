@@ -458,6 +458,12 @@ if not getattr({{ soc_name }}_t.attach_master, "__peakrdl_master_enhanced__", Fa
 # regfile/addrmap class, through the resolver the data backend shares.
 from peakrdl_pybind11.runtime.routing import resolve_path as _peakrdl_resolve_path
 
+{% for type in nodes.node_types if type.kind == "array" %}
+{% for level in type.levels %}
+{{ level.cls }}.__peakrdl_array__ = True
+{% endfor %}
+{% endfor %}
+
 for _container_cls in ({{ soc_name }}_t,{% for type in nodes.node_types if type.kind in ("regfile", "addrmap") %} {{ type.cls }},{% endfor %}):
     _container_cls.__getitem__ = _peakrdl_resolve_path
 
@@ -735,3 +741,20 @@ for _mem_cls, _mem_meta in _MEMORY_TYPE_INFO.items():
     _peakrdl_mem_view.enhance_mem_class(_mem_cls)
     _peakrdl_registry.attach_node_attributes(_mem_cls)
 {% endif %}
+
+# Declared hierarchy children, not arbitrary Python attributes. Path lookup
+# uses these names before accessing descriptors or lazy array projections.
+{{ soc_name }}_t.__peakrdl_children__ = frozenset((
+{% for child in nodes.top_children %}
+    "{{ child.name }}",
+{% endfor %}
+))
+{% for type in nodes.node_types if type.kind != "array" %}
+{{ type.cls }}.__peakrdl_children__ = frozenset((
+{% for child in type.children %}
+    "{{ child.name }}",
+{% endfor %}
+))
+{% endfor %}
+for _reg_cls, _fields in _REGISTER_FIELDS.items():
+    _reg_cls.__peakrdl_children__ = frozenset(_fields)
