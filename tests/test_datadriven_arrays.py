@@ -376,7 +376,52 @@ def test_batches_follow_the_master_and_skip_needless_reads(database: RegisterDat
     soc.million[:70000].write(7)
     soc.million[:70000].modify(v=3)  # Every bit named: nothing to read back.
     soc.million[-5:].read()
-    assert master.batches == [("R", 8), ("W", 8), ("W", 65536), ("W", 4464), ("W", 65536), ("W", 4464), ("R", 5)]
+    assert master.batches == [
+        ("R", 8),
+        ("W", 8),
+        ("W", 65536),
+        ("W", 4464),
+        ("W", 65536),
+        ("W", 4464),
+        ("R", 5),
+    ]
+
+
+def test_modify_reads_the_entire_selection_before_writing(database: RegisterDatabase) -> None:
+    count = 65537
+    soc, bus = make(database, Bus(pattern=0xA5A5_0000))
+    soc.million[:count].modify(3, 0xFF)
+    assert len(bus.log) == 2 * count
+    assert next(i for i, (kind, _, _) in enumerate(bus.log) if kind == "W") == count
+    assert len(bus.memory) == count
+    assert all(value == 0xA5A5_0003 for value in bus.memory.values())
+
+
+def test_modify_late_read_failure_writes_no_elements(database: RegisterDatabase) -> None:
+    class FailingBus(Bus):
+        def read(self, address: int, width: int) -> int:
+            if address == 0x1000_0000 + 4 * 65536:
+                raise OSError("late read failed")
+            return super().read(address, width)
+
+    soc, bus = make(database, FailingBus(pattern=0xA5A5_0000))
+    with pytest.raises(OSError, match="late read failed"):
+        soc.million[:65537].modify(3, 0xFF)
+    assert not bus.memory
+    assert all(kind == "R" for kind, _, _ in bus.log)
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [lambda view: view.modify(v=3), lambda view: view.modify(3, 0xFFFF_FFFF)],
+    ids=["field", "mask"],
+)
+def test_full_width_modify_needs_no_read(
+    database: RegisterDatabase, operation: Callable[[Any], None]
+) -> None:
+    soc, bus = make(database)
+    operation(soc.million[:3])
+    assert bus.log == [("W", 0x1000_0000 + 4 * i, 3) for i in range(3)]
 
 
 def test_numpy_masters_get_numpy_batches(database: RegisterDatabase) -> None:

@@ -906,8 +906,8 @@ class NodeArray:
 
         Values broadcast to ``shape``, so ``arr.modify(mode=np.arange(len(arr)))``
         sets per-element values. Access checks and side-effect guards run once,
-        before any bus traffic. The reads then go out as one batch and the
-        writes as the next (per 65,536 elements); with nothing to carry over
+        before any bus traffic. Every read completes before any write, with
+        master calls bounded to 65,536 elements; with nothing to carry over
         there is no read.
         """
         descriptor = self._registers("modify")
@@ -943,13 +943,9 @@ class NodeArray:
             bits = [np.uint64(b) for b in bits]
         mask_bits, side_effects, neutral_ones, word_mask = bits
         width = descriptor.width // 8
-        for first in range(0, len(values), _BATCH):
-            chunk = addresses[first : first + _BATCH]
-            current = _bulk_read(master, chunk, width, dtype) if read else 0
-            payload = rmw_payload(
-                current, values[first : first + _BATCH], mask_bits, side_effects, neutral_ones
-            )
-            _bulk_write(master, chunk, payload & word_mask, width)
+        current = _bulk_read(master, addresses, width, dtype) if read else np.zeros(values.shape, dtype=dtype)
+        payload = rmw_payload(current, values, mask_bits, side_effects, neutral_ones)
+        _bulk_write(master, addresses, payload & word_mask, width)
 
     def structured_read(self) -> np.ndarray:
         """Read every register once into a structured array with one column per field.
