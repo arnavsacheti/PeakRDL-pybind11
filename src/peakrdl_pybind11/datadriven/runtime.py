@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import math
 import operator
 from collections.abc import Iterator, Sequence
@@ -805,9 +804,22 @@ class NodeArray:
         return element
 
     def _elements(self) -> Iterator[Node]:
-        """Every selected element in row-major order (last index fastest), none of them cached."""
-        for index in itertools.product(*(s if isinstance(s, range) else (s,) for s in self._select)):
-            yield self._resolve(index, False)
+        """Every selected element in row-major order, with O(rank) state and no element cache."""
+        axes = [(axis, selected) for axis, selected in enumerate(self._select) if isinstance(selected, range)]
+        if any(not selected for _, selected in axes):
+            return
+        axes.reverse()  # Carry into the preceding axis when the last index wraps.
+        index = [selected.start if isinstance(selected, range) else selected for selected in self._select]
+        while True:
+            yield self._resolve(tuple(index), False)
+            for axis, selected in axes:
+                following = index[axis] + selected.step
+                if following in selected:
+                    index[axis] = following
+                    break
+                index[axis] = selected.start
+            else:
+                return
 
     def _project(self, name: str) -> NodeArray:
         view = self._projections.get(name)

@@ -13,7 +13,7 @@ RDL: same values, same bus traffic, same errors.
 from __future__ import annotations
 
 import tracemalloc
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -26,7 +26,7 @@ from hypothesis import strategies as st
 from systemrdl import RDLCompiler
 from systemrdl.node import RootNode
 
-from peakrdl_pybind11.datadriven import NodeArray, RegisterDatabase, build_database, create
+from peakrdl_pybind11.datadriven import Node, NodeArray, RegisterDatabase, build_database, create
 from peakrdl_pybind11.masters import CallbackMaster
 from peakrdl_pybind11.masters.base import AccessOp, MasterBase
 from peakrdl_pybind11.runtime.errors import AccessError, SideEffectError
@@ -154,7 +154,7 @@ PART = st.one_of(st.integers(-6, 6), st.slices(6), st.just(Ellipsis))
 KEY = st.one_of(PART, st.lists(PART, max_size=4).map(tuple))
 
 
-def _view(soc: Any, expression: str) -> Any:
+def _view(soc: Node | NodeArray, expression: str) -> Node | NodeArray:
     target = soc
     for name in expression.split("."):
         target = getattr(target, name)
@@ -177,12 +177,12 @@ def golden(root: RootNode, database: RegisterDatabase) -> dict[str, tuple[np.nda
     return tables
 
 
-def _select(table: np.ndarray, key: Any) -> np.ndarray:
+def _select(table: np.ndarray, key: object) -> np.ndarray:
     """NumPy's selection, kept as an array even when it is one element."""
     return np.asarray(table[key], dtype=object)
 
 
-def _check_selection(result: Any, addresses: np.ndarray, paths: np.ndarray) -> None:
+def _check_selection(result: Node | NodeArray, addresses: np.ndarray, paths: np.ndarray) -> None:
     if addresses.ndim == 0:
         assert (result.address, result.path) == (addresses[()], paths[()])
         return
@@ -197,8 +197,8 @@ def test_indexing_matches_numpy_on_every_view_kind(
     database: RegisterDatabase,
     golden: dict[str, tuple[np.ndarray, np.ndarray]],
     expression: str,
-    first: Any,
-    second: Any,
+    first: object,
+    second: object,
 ) -> None:
     soc = create(database, master=Echo())
     addresses, paths = golden[expression]
@@ -260,6 +260,42 @@ def test_slicing_a_million_elements_is_lazy(database: RegisterDatabase) -> None:
     assert [address for _, address, _ in bus.log] == [0x1000_0000 + 4 * i for i in selected]
 
 
+@pytest.mark.parametrize(
+    "expression,key",
+    [
+        ("grid", (slice(None, None, -1), slice(None, None, 2))),
+        ("cube", (1, slice(None, None, -1), slice(1, None, 2))),
+        ("blk.regs", (slice(None, None, 2), 1, slice(None, None, -1))),
+        ("grid", (slice(0, 0), slice(None))),
+    ],
+)
+def test_view_walk_keeps_selected_row_major_order(
+    database: RegisterDatabase,
+    golden: dict[str, tuple[np.ndarray, np.ndarray]],
+    expression: str,
+    key: tuple[Any, ...],
+) -> None:
+    soc = create(database)
+    addresses, paths = golden[expression]
+    elements = list(_view(soc, expression)[key].walk(kind="reg"))
+    assert [element.path for element in elements] == paths[key].reshape(-1).tolist()
+    assert [element.address for element in elements] == addresses[key].reshape(-1).tolist()
+
+
+def test_walking_a_million_elements_starts_lazily(database: RegisterDatabase) -> None:
+    soc = create(database)
+    million = soc.million
+    tracemalloc.start()
+    try:
+        first = next(million.walk(kind="reg"))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert (first.path, first.address) == ("views_soc.million[0]", 0x1000_0000)
+    assert million._cache == {}
+    assert peak < 1024 * 1024
+
+
 # ---------------------------------------------------------------------------
 # Bulk I/O acts like the scalar operation on every element
 # ---------------------------------------------------------------------------
@@ -304,7 +340,11 @@ BULK_CASES: list[tuple[str, Callable[[Any], Any], Callable[[Any, int], Any]]] = 
     ("lut[2:6]", lambda v: v.mode.write([1, 2, 3, 4]), lambda e, i: e.mode.write(i + 1)),
     ("lut[1:3]", lambda v: v.modify(mode=2, done=1), lambda e, i: e.modify(mode=2, done=1)),
     ("lut[1:3]", lambda v: v.modify(0x1_0000, 0xFFFF_0000), lambda e, i: e.modify(0x1_0000, 0xFFFF_0000)),
-    ("lut[:2]", lambda v: v.write(FieldValue(3, lsb=1, width=3)), lambda e, i: e.write(FieldValue(3, lsb=1, width=3))),
+    (
+        "lut[:2]",
+        lambda v: v.write(FieldValue(3, lsb=1, width=3)),
+        lambda e, i: e.write(FieldValue(3, lsb=1, width=3)),
+    ),
     ("lut[:2]", lambda v: v.done.write(1), lambda e, i: e.done.write(1)),
     ("channel[1:3].config", lambda v: v.lvl.write(3), lambda e, i: e.lvl.write(3)),
     ("blk[1:3].regs[:, 1]", lambda v: v.v.write(7), lambda e, i: e.v.write(7)),
@@ -313,7 +353,9 @@ BULK_CASES: list[tuple[str, Callable[[Any], Any], Callable[[Any, int], Any]]] = 
 ]
 
 
-@pytest.mark.parametrize("view,operation,scalar", BULK_CASES, ids=[f"{c[0]}-{i}" for i, c in enumerate(BULK_CASES)])
+@pytest.mark.parametrize(
+    "view,operation,scalar", BULK_CASES, ids=[f"{c[0]}-{i}" for i, c in enumerate(BULK_CASES)]
+)
 def test_bulk_io_puts_the_scalar_values_on_the_bus(
     database: RegisterDatabase,
     view: str,
@@ -349,7 +391,7 @@ def test_structured_read_reads_each_register_once(database: RegisterDatabase) ->
     table = soc.lut[::4].structured_read()
     assert bus.log == [("R", 0x100, 0x1234_5679), ("R", 0x110, 0x1234_5679)]
     assert table.dtype.names == ("en", "mode", "done", "status", "data")
-    assert table.dtype["en"] == bool and table.dtype["data"] == np.uint64
+    assert table.dtype["en"] == np.dtype(bool) and table.dtype["data"] == np.dtype(np.uint64)
     assert table["en"].tolist() == [True, True]
     assert table["mode"].tolist() == [4, 4]
     assert table["status"].tolist() == [5, 5]
@@ -469,7 +511,11 @@ GUARD_CASES: list[tuple[str, Callable[[Any], Any], Callable[[Any], Any]]] = [
     ("unpreservable write-only", lambda s: s.womix.other.write(1), lambda s: s.womix[0].other.write(1)),
     ("destructive implicit read", lambda s: s.irq.mask.write(1), lambda s: s.irq[0].mask.write(1)),
     ("field value too wide", lambda s: s.lut.mode.write(8), lambda s: s.lut[0].mode.write(8)),
-    ("negative field value", lambda s: s.lut.modify(mode=[0, -1, 0, 0, 0, 0, 0, 0]), lambda s: s.lut[0].modify(mode=-1)),
+    (
+        "negative field value",
+        lambda s: s.lut.modify(mode=[0, -1, 0, 0, 0, 0, 0, 0]),
+        lambda s: s.lut[0].modify(mode=-1),
+    ),
     ("unknown field", lambda s: s.lut.modify(bogus=1), lambda s: s.lut[0].modify(bogus=1)),
     ("mask with read-only bits", lambda s: s.lut.modify(0, 0xF000), lambda s: s.lut[0].modify(0, 0xF000)),
     ("modify without fields", lambda s: s.lut.modify(), lambda s: s.lut[0].modify()),
@@ -505,7 +551,11 @@ def test_read_guard_and_missing_master(database: RegisterDatabase) -> None:
     detached = create(database)
     with pytest.raises(RuntimeError, match="No master"):
         detached.lut[0].read()
-    for operation in (lambda: detached.lut.read(), lambda: detached.lut.write(1), lambda: detached.lut.mode.write(1)):
+    for operation in (
+        lambda: detached.lut.read(),
+        lambda: detached.lut.write(1),
+        lambda: detached.lut.mode.write(1),
+    ):
         with pytest.raises(RuntimeError, match="No master"):
             operation()
 
@@ -531,10 +581,10 @@ def test_bad_values_and_element_kinds(database: RegisterDatabase) -> None:
     with pytest.raises(AttributeError):
         soc.banks[1] = 5
     with pytest.raises(AttributeError, match="no member 'nope'"):
-        soc.lut.nope
+        _ = soc.lut.nope
     assert not hasattr(soc.lut, "nope")
     with pytest.raises(AttributeError):
-        soc.lut.mode.x
+        _ = soc.lut.mode.x
     assert bus.log == []
     # Mixed negative and above-int64 integers stay exact (NumPy would infer float64).
     soc.wide[:] = [-1, (1 << 64) - 1]
@@ -585,7 +635,7 @@ def test_walk_kinds_skip_subtrees_without_matches(database: RegisterDatabase) ->
     expanded: list[str] = []
     elements = NodeArray._elements
 
-    def recording(self: NodeArray) -> Any:
+    def recording(self: NodeArray) -> Iterator[Node]:
         expanded.append(self.path)
         return elements(self)
 
@@ -646,7 +696,12 @@ def _pair(module: ModuleType, database: RegisterDatabase, pattern: int) -> tuple
     native_bus, data_bus = Bus(pattern=pattern), Bus(pattern=pattern)
     native = module.create()
     native.attach_master(module.CallbackMaster(native_bus.read, native_bus.write))
-    return native, native_bus, create(database, master=CallbackMaster(data_bus.read, data_bus.write)), data_bus
+    return (
+        native,
+        native_bus,
+        create(database, master=CallbackMaster(data_bus.read, data_bus.write)),
+        data_bus,
+    )
 
 
 PATTERN = 0x5A5A_F00F_1234_8765
