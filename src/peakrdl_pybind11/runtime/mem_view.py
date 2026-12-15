@@ -56,6 +56,7 @@ isolation).
 from __future__ import annotations
 
 import contextlib
+import operator
 from collections.abc import Iterable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
@@ -365,17 +366,17 @@ def _set_word(mem: Any, index: int, value: int) -> None:
         # if the class never defined one to begin with).
         orig_setitem = cls_setitem.__peakrdl_orig_setitem__
         if orig_setitem is not None:
-            orig_setitem(mem, index, int(value))
+            orig_setitem(mem, index, operator.index(value))
             return
     elif cls_setitem is not None:
         # Plain (non-enhanced) class: just use it.
-        cls_setitem(mem, index, int(value))
+        cls_setitem(mem, index, operator.index(value))
         return
     # No usable __setitem__ -- fall back to entry.write().
     entry = _raw_get(mem, index)
     write = getattr(entry, "write", None)
     if callable(write):
-        write(int(value))
+        write(operator.index(value))
         return
     raise TypeError(
         f"mem object {type(mem).__name__!r} does not support int assignment "
@@ -456,7 +457,7 @@ class MemView:
             i += len(self)
         if not 0 <= i < len(self):
             raise IndexError(f"MemView index {index} out of range [0, {len(self)})")
-        _set_word(self._mem, self._start + i, int(value))
+        _set_word(self._mem, self._start + i, operator.index(value))
 
     def __delitem__(self, index: int | slice) -> None:
         raise NotImplementedError("MemView does not support deletion (mem has no concept of it)")
@@ -542,15 +543,20 @@ class MemView:
     # -- internals --------------------------------------------------------
 
     def _broadcast(self, value: Any, count: int) -> list[int]:
-        """Expand a scalar / array-like into ``count`` integers."""
+        """Expand a scalar / array-like into ``count`` integers.
+
+        Elements must be integers (anything with ``__index__``): a float such
+        as ``1.9`` raises ``TypeError`` instead of being truncated, matching
+        scalar assignment and the data backend.
+        """
         if isinstance(value, (int, np.integer)):
-            return [int(value)] * count
+            return [operator.index(value)] * count
         if isinstance(value, MemView):
             value = value.copy()
         if isinstance(value, np.ndarray):
             if value.size != count:
                 raise ValueError(f"cannot assign {value.size} values to MemView slice of length {count}")
-            return [int(v) for v in value.ravel()]
+            return [operator.index(v) for v in value.ravel()]
         if isinstance(value, (bytes, bytearray, memoryview)):
             dtype = _np_dtype_for(self._mem)
             arr = np.frombuffer(bytes(value), dtype=dtype)
@@ -567,7 +573,7 @@ class MemView:
             ) from exc
         if len(seq) != count:
             raise ValueError(f"cannot assign {len(seq)} values to MemView slice of length {count}")
-        return [int(v) for v in seq]
+        return [operator.index(v) for v in seq]
 
     # -- diagnostics ------------------------------------------------------
 
@@ -854,7 +860,7 @@ def _mem_setitem(orig_setitem: Any) -> Any:
         if orig_setitem is not None:
             orig_setitem(self, index, value)
             return
-        _set_word(self, int(index), int(value))
+        _set_word(self, int(index), operator.index(value))
 
     __setitem__.__peakrdl_orig_setitem__ = orig_setitem  # type: ignore[attr-defined]
     return __setitem__

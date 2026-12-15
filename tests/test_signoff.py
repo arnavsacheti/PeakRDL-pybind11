@@ -23,6 +23,7 @@ from peakrdl_pybind11.signoff import (
     register_udps,
     run,
 )
+from peakrdl_pybind11.signoff import evidence as evidence_module
 from peakrdl_pybind11.signoff.__main__ import main
 from peakrdl_pybind11.signoff.adapter import GroupSpec
 
@@ -718,3 +719,35 @@ def test_shared_record_serialization_matches_per_record_output(tmp_path):
         records, cases = per_record_reports(result)
         assert json_path.read_text().split(',"results":[', 1)[1] == records + "]}\n"
         assert xml_path.read_text().split("</properties>", 1)[1] == cases + "</testsuite>\n"
+
+
+@pytest.mark.parametrize("detail", ["full", "failures", "summary"])
+def test_reports_of_a_memory_only_map(tmp_path, detail):
+    db = compile_db(tmp_path, "mem m_t { memwidth=32; mementries=16; sw=rw; }; addrmap top { external m_t ram; };")
+    result = run(db, PolicySimulator(db))
+    assert result.coverage["registers"].total == 0 and db.memory_count == 1
+    json_path, xml_path = result.write_reports(tmp_path / detail, detail=detail)
+    evidence = json.loads(json_path.read_text())
+    assert [record["kind"] for record in evidence["results"]] == ["memory"]
+    assert int(ET.parse(xml_path).getroot().attrib["tests"]) == 1
+
+
+def test_serialization_templates_are_bounded_without_changing_output(tmp_path, monkeypatch):
+    result = golden_result(tmp_path)
+    outcomes = result._outcomes()
+    assert len(outcomes.representatives) > 2
+    reports = {}
+    for limit in (evidence_module._TEMPLATE_LIMIT, 1):
+        monkeypatch.setattr(evidence_module, "_TEMPLATE_LIMIT", limit)
+        templates = result._templates(outcomes)
+        for t in range(len(outcomes.representatives)):
+            templates[t]
+        assert len(templates) == min(limit, len(outcomes.representatives))
+        for detail in ("full", "failures", "summary"):
+            json_path, xml_path = result.write_reports(tmp_path / f"{detail}_{limit}", detail=detail)
+            reports.setdefault(detail, set()).add((json_path.read_text(), xml_path.read_text()))
+    assert all(len(texts) == 1 for texts in reports.values())
+    records, cases = per_record_reports(result)
+    full_json, full_xml = next(iter(reports["full"]))
+    assert full_json.split(',"results":[', 1)[1] == records + "]}\n"
+    assert full_xml.split("</properties>", 1)[1] == cases + "</testsuite>\n"

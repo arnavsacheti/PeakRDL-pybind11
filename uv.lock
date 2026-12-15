@@ -1045,6 +1045,7 @@ test = [
     { name = "hypothesis" },
     { name = "peakrdl-cli" },
     { name = "pybind11" },
+    { name = "pyrefly" },
     { name = "pytest" },
     { name = "pytest-cov" },
 ]
@@ -1081,6 +1082,7 @@ test = [
     { name = "hypothesis", specifier = ">=6.151.9" },
     { name = "peakrdl-cli", specifier = ">=1.2.3" },
     { name = "pybind11", specifier = ">=2.13" },
+    { name = "pyrefly", specifier = ">=1.2.0" },
     { name = "pytest", specifier = ">=7.4.4" },
     { name = "pytest-cov", specifier = ">=4.1.0" },
 ]

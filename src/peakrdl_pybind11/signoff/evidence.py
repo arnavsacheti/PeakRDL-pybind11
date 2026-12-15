@@ -10,12 +10,13 @@ import queue
 import re
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from itertools import product
 from pathlib import Path
-from typing import TextIO
+from typing import Generic, TextIO, TypeVar
 from xml.sax.saxutils import escape, quoteattr
 
 import numpy as np
@@ -23,6 +24,8 @@ import numpy as np
 from .. import __version__
 from ..datadriven.database import FIELD, REGISTER, RegisterDatabase
 from .adapter import SignoffAdapter, database_totals
+
+_T = TypeVar("_T")
 
 PENDING, PASSED, SKIPPED, UNCHECKED, FAILED = range(5)
 STATUS_NAMES = ("pending", "passed", "skipped", "unchecked", "failed")
@@ -360,28 +363,29 @@ class SignoffResult:
             xml.write("</testsuite>\n")
         return json_path, xml_path
 
-    def _templates(self, outcomes: _Outcomes) -> list[tuple[str, str]] | None:
+    def _templates(self, outcomes: _Outcomes) -> _BoundedCache[tuple[str, str]] | None:
         """Per status row, %-templates of the serialized register and field records.
 
         They are rendered from the per-record serializer with sentinel path and
         address, so templated output is identical to serializing each record.
         Paths need escaping only for names outside RDL identifiers; those designs
-        serialize every record individually.
+        serialize every record individually. Templates are built on first use and
+        at most ``_TEMPLATE_LIMIT`` are kept, so designs with many distinct status
+        rows do not hold serialized text for every row at once.
         """
         database = self.adapter.database
         names = {database.strings[int(i)] for i in np.unique(database.edges["name"])} | {database.name}
         if not all(_PLAIN_NAME.fullmatch(name) for name in names):
             return None
-        templates = []
-        for group_id, offset in outcomes.representatives:
-            records = self._register_records(group_id, offset, _PATH, _ADDRESS)
-            templates.append(
-                (
-                    _template("".join(_json_record(r) for r in records)),
-                    _template("".join(_xml_record(r, _HEX) for r in records)),
-                )
+
+        def build(t: int) -> tuple[str, str]:
+            records = self._register_records(*outcomes.representatives[t], _PATH, _ADDRESS)
+            return (
+                _template("".join(_json_record(r) for r in records)),
+                _template("".join(_xml_record(r, _HEX) for r in records)),
             )
-        return templates
+
+        return _BoundedCache(build, _TEMPLATE_LIMIT)
 
     def _serialize_register(self, index: int, path: str, address: int) -> tuple[str, str]:
         adapter = self.adapter
@@ -466,7 +470,8 @@ class SignoffResult:
         listed = peaks >= threshold
         keys = np.where(listed, -1, template_ids)
         bounds = np.union1d(starts[:-1], np.flatnonzero(keys[1:] != keys[:-1]) + 1)
-        stops = np.append(bounds[1:], count)
+        # With no registers (a memory-only map) there are no ranges at all.
+        stops = np.append(bounds[1:], count) if len(bounds) else bounds
         ranged = keys[bounds] >= 0
         positions = np.concatenate([bounds[ranged], np.flatnonzero(listed)])
         ends = np.concatenate([stops[ranged], np.full(int(listed.sum()), -1, dtype=np.int64)])
@@ -494,7 +499,7 @@ class SignoffResult:
         sites = _register_sites(self.adapter.database)
         site: _Site = ("", "", 0, (), ())
         site_index, base, next_start, starts = -1, 0, 0, plan.starts.tolist()
-        ranges: dict[int, tuple[int, str, str]] = {}
+        ranges = _BoundedCache(lambda t: self._range_outcome(*outcomes.representatives[t]), _TEMPLATE_LIMIT)
         field_counts = _field_counts(self.adapter)
         seen = 0
         for first in range(0, len(plan.positions), _FLUSH):
@@ -522,8 +527,6 @@ class SignoffResult:
                         out.add(*self._serialize_register(index, path, address))
                     seen += 1 + fields
                     continue
-                if t not in ranges:
-                    ranges[t] = self._range_outcome(*outcomes.representatives[t])
                 field_count, json_tail, xml_tail = ranges[t]
                 start, stop = position - base, end - base
                 first_path, first_address = _instance(site, start)
@@ -577,6 +580,8 @@ _PATH, _ADDRESS, _HEX = "\x00P", "\x00A", "\x00X"
 _JSON_PATH, _JSON_ADDRESS = json.dumps(_PATH)[1:-1], json.dumps(_ADDRESS)
 _ATTRIBUTE_ENTITIES = {"'": "&apos;", "\n": "&#10;", "\r": "&#13;", "\t": "&#9;"}
 _FLUSH = 1024
+# Serialized templates (and range outcomes) kept at once; misses beyond it rebuild.
+_TEMPLATE_LIMIT = 4096
 _SUBTREE_LIMIT = 4096
 
 
@@ -595,6 +600,28 @@ class _Plan:
     index: np.ndarray  # site-order position -> register index
     template_ids: np.ndarray  # per site-order position
     accounting: dict[str, dict[str, int]]
+
+
+class _BoundedCache(Generic[_T]):
+    """``cache[key]`` builds the value on a miss and keeps the ``limit`` most
+    recently used values, so memory stays bounded however many keys exist."""
+
+    def __init__(self, build: Callable[[int], _T], limit: int) -> None:
+        self._build, self._limit = build, max(1, limit)
+        self._values: OrderedDict[int, _T] = OrderedDict()
+
+    def __getitem__(self, key: int) -> _T:
+        values = self._values
+        if key in values:
+            values.move_to_end(key)
+            return values[key]
+        value = values[key] = self._build(key)
+        if len(values) > self._limit:
+            values.popitem(last=False)
+        return value
+
+    def __len__(self) -> int:
+        return len(self._values)
 
 
 class _RecordStream:
