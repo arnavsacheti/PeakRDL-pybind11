@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import pytest
+from systemrdl import RDLCompiler
 
-from benchmarks.scaling import check
+from benchmarks.scaling import ARRAY_VIEW_PROBES, check, make_rdl, measure
+from peakrdl_pybind11.datadriven import build_database, create
+from peakrdl_pybind11.masters import MockMaster
 
 
 def _row(backend: str, shape: str, n: int, **metrics: float) -> dict:
@@ -42,7 +46,12 @@ def test_fixed_layout_artifact_and_import_growth_fails_the_gate(
     backend: str, shape: str, metric: str, low: float, high: float, grew: bool
 ) -> None:
     args = argparse.Namespace(
-        backend=backend, latency_ratio=1.2, flat_ratio=1.5, regress_ratio=1.5, max_create_s=1.0, max_rss_gb=1.0
+        backend=backend,
+        latency_ratio=1.2,
+        flat_ratio=1.5,
+        regress_ratio=1.5,
+        max_create_s=1.0,
+        max_rss_gb=1.0,
     )
     rows = [_row(backend, shape, 1024, **{metric: low}), _row(backend, shape, 1048576, **{metric: high})]
     fails = check(rows, None, args)
@@ -50,7 +59,9 @@ def test_fixed_layout_artifact_and_import_growth_fails_the_gate(
 
 
 @pytest.mark.parametrize("bytes_per_path,grew", [(0, False), (40, True)])
-def test_flat_output_outside_schema_must_not_scale_with_instance_paths(bytes_per_path: int, grew: bool) -> None:
+def test_flat_output_outside_schema_must_not_scale_with_instance_paths(
+    bytes_per_path: int, grew: bool
+) -> None:
     """Shared classes leave ~350 bytes per top-level block (SoC member, binding, stub, layout entry)."""
     args = argparse.Namespace(
         backend="native",
@@ -69,6 +80,36 @@ def test_flat_output_outside_schema_must_not_scale_with_instance_paths(bytes_per
     fails = check(rows, None, args)
     assert any(f.startswith("flat: output outside schema.json") for f in fails) is grew
     assert not any(f.startswith("XPASS") for f in fails)
+
+
+@pytest.mark.parametrize(
+    "shape,n",
+    [
+        ("arrayed", 64),
+        ("arrayed", 1024),
+        ("replicated", 1024),
+        ("replicated", 2048),
+        ("memrich", 70),
+        ("memrich", 1030),
+    ],
+)
+def test_array_view_probe_reads_one_element_at_every_size(tmp_path: Path, shape: str, n: int) -> None:
+    source, _ = make_rdl(shape, n)
+    path = tmp_path / "top.rdl"
+    path.write_text(source)
+    compiler = RDLCompiler()
+    compiler.compile_file(str(path))
+    soc = create(build_database(compiler.elaborate()), master=MockMaster())
+    view = eval(ARRAY_VIEW_PROBES[shape], {"s": soc})
+    assert view.read().shape == (1,)
+
+
+@pytest.mark.parametrize("shape", ["arrayed", "memrich"])
+def test_tail_only_maps_skip_array_view_probe(shape: str) -> None:
+    result = measure(shape, 32, False, "python", "data")
+    assert result["register_count"] == 32
+    assert "array_view_read_us" not in result
+    assert "array_view_peak_bytes" not in result
 
 
 @pytest.mark.parametrize("high,grew", [(15.0, False), (40.0, True)])

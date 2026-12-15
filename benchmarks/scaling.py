@@ -18,7 +18,7 @@ Per (shape, N) it records export time/size/RSS, optionally the CMake build
 process, import time, ``create()`` time, steady RSS and native-master
 access latency (memory word, array-of-memory word and 4096-word slice
 latency for ``memrich``).  The data backend also times an array view
-(slice the last blocks, project one register, batched read) and records the
+(slice the last block, project one register, batched read) and records the
 peak memory that ``create()`` plus that view allocate.  A pure-Python
 dict-backed "data-driven" baseline (the shape of PeakRDL-PyRAL) is measured
 on the same register map.
@@ -84,9 +84,9 @@ FLAT_METRICS = {
 }
 # Data-backend array view probed per shape: the same number of elements at every N.
 ARRAY_VIEW_PROBES = {
-    "arrayed": f"s.blk[-8:].r{REGS_PER_BLOCK - 1}",
+    "arrayed": f"s.blk[-1:].r{REGS_PER_BLOCK - 1}",
     "replicated": f"s.t{N_TYPES - 1}[-1:].r{REGS_PER_BLOCK - 1}",
-    "memrich": f"s.blk[-8:].r{REGS_PER_BLOCK - 1}",
+    "memrich": f"s.blk[-1:].r{REGS_PER_BLOCK - 1}",
 }
 # Growth below these floors is timer jitter (tens of ms for imports), not scaling.
 FLAT_FLOORS = {"import_s": 0.05, "create_s": 0.001, "stub_s": 0.05}
@@ -420,7 +420,10 @@ print(json.dumps({"import_s": package_import + load_s, "package_import_s": packa
 """
 
 
-def _runtime_data(gen: Path, expr: str, shape: str = "") -> dict:
+def _runtime_data(gen: Path, expr: str, shape: str, n: int) -> dict:
+    blocks = (n - 6 if shape == "memrich" else n) // REGS_PER_BLOCK
+    min_blocks = N_TYPES if shape == "replicated" else 1
+    probe = ARRAY_VIEW_PROBES.get(shape, "") if blocks >= min_blocks else ""
     cmd = [
         sys.executable,
         "-c",
@@ -429,7 +432,7 @@ def _runtime_data(gen: Path, expr: str, shape: str = "") -> dict:
         expr,
         str(REPO / "src"),
         shape,
-        ARRAY_VIEW_PROBES.get(shape, ""),
+        probe,
     ]
     subprocess.run(cmd, check=True, capture_output=True)
     out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
@@ -504,7 +507,7 @@ def measure(shape: str, n: int, build: bool, mode: str, backend: str = "native")
         if backend == "data":
             keys = ("register_count", "type_count", "table_bytes", "stub_s", "stub_bytes")
             res.update({key: e[key] for key in keys})
-            res.update(_runtime_data(gen, expr, shape))
+            res.update(_runtime_data(gen, expr, shape, n))
         else:
             res.update(_source_sizes(gen))
             if build:
