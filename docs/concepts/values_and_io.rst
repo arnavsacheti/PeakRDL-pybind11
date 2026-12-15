@@ -157,6 +157,15 @@ Both backends put the same value on the bus:
    # pending, en (bit 0) is set.
    soc.ctrl.mode.write(2)       # writes 0x8000_0005 on either backend
 
+.. warning::
+
+   This does not hold inside a native ``with reg:`` block (see
+   :ref:`rmw-context` below). The block writes back the value it read on
+   entry with your staged changes merged in, so a write-1-to-clear flag that
+   was pending on entry goes back out as 1 and is cleared, even when you only
+   staged a write to an unrelated field. Use ``reg.modify(...)`` when a W1C
+   flag may be pending.
+
 Bits that no field describes are carried over rather than zeroed, as a C
 driver's ``reg = (reg & ~mask) | value`` would. That matters when the RDL
 describes existing hardware (vendor IP, IP-XACT imports) whose reserved bits
@@ -165,6 +174,8 @@ that zeroes every bit you did not supply.
 
 The data backend skips the read when nothing would be carried over, and never
 issues an implicit read that is unsafe: see :doc:`backends`.
+
+.. _rmw-context:
 
 Context manager (secondary)
 ---------------------------
@@ -189,6 +200,19 @@ so a context with mixed reads and writes is still one round trip. The sketch's
 attribute form (``r.enable = 1`` as sugar for ``r.enable.stage(1)``) is a
 design target (`#157 <https://github.com/arnavsacheti/PeakRDL-pybind11/issues/157>`__);
 today it raises ``AttributeError``.
+
+Unlike ``modify`` outside a block, the value written on exit keeps every
+untouched bit as read, including untouched fields with an ``onwrite`` side
+effect. Staged values of those fields survive to the exit write on purpose,
+but a pending W1C flag you did not touch is written back as 1 and cleared:
+
+.. code-block:: python
+
+   # ctrl reads 0x8000_0101: done (bit 8, woclr) is pending.
+   with soc.ctrl as r:
+       r.mode.write(2)          # writes 0x8000_0105 on exit: done is cleared
+
+``with reg:`` is native only; the data backend has no register context.
 
 For the common single-RMW case, prefer ``reg.modify(**fields)``: the kwargs
 form is shorter, checks field names at runtime, and reads as a single transaction

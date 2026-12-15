@@ -68,7 +68,9 @@ ones added (or aspired to) by this exporter.
 
 ``--gen-pyi`` / ``--no-gen-pyi``
    Emit ``.pyi`` stub files alongside the compiled extension so editors and
-   type checkers see the full hierarchy. Default: enabled.
+   type checkers see the full hierarchy. With ``--backend data`` this controls
+   the typed loader (``<soc_name>.py`` and ``<soc_name>.pyi``) written beside
+   ``registers.npz``. Default: enabled.
 
 ``--split-bindings COUNT``
    Split the generated PyBind11 sources across multiple translation units

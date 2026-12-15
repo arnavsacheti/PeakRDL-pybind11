@@ -14,16 +14,20 @@ Choosing a backend
    * - Output
      - CMake project; one pybind11 module per chip
      - ``registers.npz`` (numpy type/edge tables), 1.7 KB to 107 KB in the
-       benchmark shapes below
+       benchmark shapes below, plus a typed loader (``<soc>.py`` and its
+       ``.pyi`` stub)
    * - Needs a compiler
      - Yes, per chip
-     - No; ``load("out_dir", master=...)``
+     - No; ``load("out_dir", master=...)`` or the typed ``<soc>.load(master=...)``
    * - Cost grows with
      - distinct register *paths* (one class per structural register type,
        but parent classes and metadata still follow instance paths)
      - distinct node *types*; array elements and repeated blocks are
        base + stride records, not objects
-   * - Typed ``.pyi`` stubs, rich runtime (interrupts, widgets, aliases)
+   * - Typed ``.pyi`` stubs
+     - Yes, one class per generated class
+     - Yes, one class per structural type (see `Typed access`_)
+   * - Rich runtime (interrupts, widgets, aliases)
      - Yes
      - No: registers, fields, memory windows, ``walk``/``find``,
        ``read_many``/``write_many``, NumPy snapshots
@@ -99,7 +103,8 @@ Selection depends only on the elaborated design, never on the host's
 
 Pass ``--backend native`` or ``--backend data`` to override. The Python
 ``Pybind11Exporter`` API always generates native modules. Native output
-profiles (``--output-profile``) are ignored for ``data``.
+profiles (``--output-profile``) are ignored for ``data``; ``--soc-name``
+names its typed loader and ``--no-gen-pyi`` skips it.
 
 Using the data backend
 ----------------------
@@ -133,11 +138,63 @@ optional prebuilt extension work with both backends; see
 :doc:`native_middleware`. Reset-value and access-policy signoff runs against
 the same database; see :doc:`signoff`.
 
+Typed access
+------------
+
+The data export also writes a typed loader beside the database:
+``out_dir/<soc>.py`` and its stub ``out_dir/<soc>.pyi``, where ``<soc>`` is
+``--soc-name`` (``soc_name=`` for
+:func:`~peakrdl_pybind11.datadriven.export_datadriven`) or the root addrmap's
+name. ``--no-gen-pyi`` (``gen_pyi=False``, or ``gen_pyi = false`` under
+``[pybind11]`` in ``peakrdl.toml``) writes only ``registers.npz`` and removes
+a loader that an earlier export wrote there. With ``out_dir`` on the import
+path, or on mypy's ``mypy_path`` / pyrefly's ``search-path``:
+
+.. code-block:: python
+
+   import chip                                  # out_dir/chip.py + out_dir/chip.pyi
+   from peakrdl_pybind11.masters import OpenOCDMaster
+
+   soc = chip.load(master=OpenOCDMaster())      # loads registers.npz beside chip.py
+   reveal_type(soc.blk[3].r10)                  # chip__blk__r0_t, a Register
+   soc.blk[3].r10.modify(enable=1, mode=chip.mode_e.FAST)
+   soc.blk[3].r10.modify(enabel=1)              # type error: no such writable field
+   reveal_type(soc.blk[:].r10.enable.read())    # NDArray[np.bool_]
+   reveal_type(soc.ram[0:16])                   # NDArray[np.uint32]
+
+The stub has one class per structural type of the database, shared by every
+instance and array element with that layout, plus one per array element type
+and rank (``<element>_array<rank>_t``). Classes are named after the first
+instance path of their type and subclass the runtime ``Node``, ``Register``,
+``Memory`` and ``NodeArray`` proxies, so their whole API is typed too. They
+exist only for type checkers: ``chip.load()`` returns the ordinary proxies, so
+import the classes under ``typing.TYPE_CHECKING`` to annotate your own code.
+``chip.py`` also defines the RDL ``encode`` enums (``chip.mode_e``) at runtime.
+The database does not record the register-level ``is_flag``/``is_enum`` UDPs,
+so register reads stay typed as ``RegisterValue``.
+
+``modify()`` and ``write_fields()`` take a register's writable fields as
+keyword arguments, so a misspelled or read-only field is a type error just as
+it is a runtime error. Children named like a Python keyword or a proxy
+attribute (``in``, ``read``, ``width``, ...) are typed through
+``node["name"]``; a writable field with such a name keeps
+``modify(**fields)`` open for that register. Other unknown names fall back to
+the dynamic proxies' ``Node | NodeArray``. CI type-checks a generated stub and
+sample code with pyrefly.
+
+Stub size follows the number of distinct types and their member lists, not
+instances. Loader plus stub for the arrayed, replicated and memrich benchmark
+shapes is 8.0 KB, 8.2 KB and 15.7 KB at 1,048,576 registers, generated in
+about 17 ms, as at 100,000 registers; ``benchmarks/scaling.py`` gates both
+ratios. A flat map's root class lists each top-level instance: 42 KB for the
+100,000-register flat shape (1,563 blocks). For a database exported without
+the loader, ``write_typed_module(load_database("out_dir"), "out_dir")`` adds it.
+
 Known limits
 ------------
 
-* No hierarchy-array slicing, ``.pyi`` stubs or the interactive runtime
-  extras on the data backend.
+* No hierarchy-array slicing or the interactive runtime extras on the data
+  backend.
 * Native output for arrays of ``mem`` instances does not export yet; the data
   backend handles them.
 * Transport latency (JTAG, SSH) is not measured in CI; only round-trip counts
