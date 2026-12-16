@@ -188,7 +188,11 @@ Arrays
        (registers), ``regfile_arrays.hpp.jinja`` (regfiles), and
        ``addrmap_arrays.hpp.jinja`` (addrmaps); Python wrapping via
        ``runtime/arrays.py:wrap_array`` and the ``_wrap_arrays`` hook
-       emitted by ``templates/runtime.py.jinja``.
+       emitted by ``templates/runtime.py.jinja``. The build-free data
+       backend serves the same surface from ``datadriven.NodeArray`` views
+       (O(1) NumPy-style slicing, batched ``read``/``write``/``modify``,
+       field projection, ``walk(kind="array")``), including arrays nested in
+       arrayed blocks; see :doc:`concepts/backends` §"Array views".
    * - Regfile array (``regfile rf[N]``)
      - ``soc.dma.channel[3]``, iteration, slice
      - implemented
@@ -677,7 +681,7 @@ These are the planned runtime surfaces, indexed for cross-reference.
      - ``np.asarray(mem)``, ``ArrayView.read() -> ndarray``,
        ``snap.to_dataframe()``
      - implemented
-     - ``np.asarray(mem)`` works on native memory classes and data-backend memory windows. ``ArrayView.read() -> ndarray`` ships via ``runtime/arrays.py``; ``snap.to_dataframe()`` ships via ``runtime/snapshot.py``. Phase 5 of the Tier 3 plan (issue #138) routes array entries through the dataframe with synthesized ``"soc.lut[i]"`` paths per entry.
+     - ``np.asarray(mem)`` works on native memory classes and data-backend memory windows. ``ArrayView.read() -> ndarray`` ships via ``runtime/arrays.py`` and, on the data backend, via ``datadriven.NodeArray.read()`` (dtype by register width); ``snap.to_dataframe()`` ships via ``runtime/snapshot.py``. Phase 5 of the Tier 3 plan (issue #138) routes array entries through the dataframe with synthesized ``"soc.lut[i]"`` paths per entry.
    * - Observation hooks
      - ``soc.observers.add_read(...)``, ``soc.observers.add_write(...)``,
        ``with soc.observe() as obs:``
@@ -691,7 +695,7 @@ These are the planned runtime surfaces, indexed for cross-reference.
    * - Build-free data backend
      - ``peakrdl pybind11 --backend data``; ``datadriven.load(dir, master=...)``
      - implemented
-     - ``datadriven/`` stores a numpy type/edge database (``registers.npz``) and serves lazy proxies: register/field/memory I/O, ``walk``/``find``, ``read_many``/``write_many``, NumPy snapshots. ``--backend auto`` (default) selects it above 5,000 distinct register paths. See :doc:`concepts/backends`.
+     - ``datadriven/`` stores a numpy type/edge database (``registers.npz``) and serves lazy proxies: register/field/memory I/O, array views (NumPy-style slicing, batched ``read``/``write``/``modify``, field projection), ``walk``/``find``, ``read_many``/``write_many``, NumPy snapshots. ``--backend auto`` (default) selects it above 5,000 distinct register paths. See :doc:`concepts/backends`.
    * - Derived signoff suites
      - ``python -m peakrdl_pybind11.signoff --rdl chip.rdl -o evidence``
      - implemented

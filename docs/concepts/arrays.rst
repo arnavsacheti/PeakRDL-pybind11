@@ -135,3 +135,5 @@ See also
 - :doc:`/memory` — memory regions, bursts, and the NumPy buffer protocol.
 - :doc:`/bus_layer` — how ``soc.batch()``, masters, and burst capability
   back the array fast paths described above.
+- :doc:`backends` (§"Array views") — the same views on the build-free data
+  backend, where slicing is O(1) and bulk I/O is batched.
