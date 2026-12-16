@@ -174,6 +174,12 @@ touched. Outstanding ``RegisterValue`` and ``Snapshot`` instances raise
 :doc:`/concepts/errors` for the exception's place in the hierarchy and
 the recommended catch points.
 
+On a generated module, ``soc.reload()`` re-imports the generated package
+(the one exposing ``create()``, found from the SoC's class), builds a new SoC
+with ``create()`` and attaches the existing master to it. Python cannot unload
+a compiled extension, so this re-runs the package's Python runtime against the
+C++ classes already loaded; a rebuilt extension takes effect in a new process.
+
 For users who would rather crash than warn, the reload policy is a
 single configuration knob:
 

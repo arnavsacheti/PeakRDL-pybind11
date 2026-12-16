@@ -65,6 +65,14 @@ discovery:
 ``walk()`` yields every leaf in the subtree rooted at the receiver. Pass
 ``kind=`` to filter by node kind (e.g. ``"reg"``, ``"field"``, ``"mem"``).
 
+A path string is relative to the node you index (the SoC or any regfile or
+addrmap, on both backends) and uses attribute syntax: dot-separated names, each
+optionally followed by array indices (``"grid[1][2]"`` or ``"grid[1, 2]"``,
+negative indices allowed). An unknown name, or an index on something that is
+not an array, raises ``KeyError``; an index past the end raises ``IndexError``;
+a malformed path raises ``ValueError``. On the data backend, names that collide
+with API methods resolve as RDL children (``reg["read"]``).
+
 Metadata via ``.info``
 ----------------------
 

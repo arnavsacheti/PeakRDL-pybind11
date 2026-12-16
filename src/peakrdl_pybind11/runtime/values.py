@@ -125,15 +125,23 @@ def _normalize_field_meta(
     return out
 
 
+def _field_range_error(name: str, value: int, width: int) -> ValueError:
+    """The error every field write path raises for a value that does not fit ``width`` bits.
+
+    Both backends check ``0 <= value < 1 << width`` before touching the bus, so
+    a value wider than its field is rejected rather than silently masked.
+    """
+    return ValueError(f"field {name!r} value {value} out of range [0, {(1 << width) - 1}] (width={width})")
+
+
 def _coerce_field_value(value: Any, *, name: str, width: int) -> int:
     """Coerce a field write value (int / IntEnum / bool) and bounds-check it."""
     # bool and IntEnum are both int subclasses, so a single isinstance covers them.
     if not isinstance(value, int):
         raise TypeError(f"field {name!r} expects int/IntEnum/bool, got {type(value).__name__}")
     ival = int(value)
-    max_val = (1 << width) - 1
-    if ival < 0 or ival > max_val:
-        raise ValueError(f"field {name!r} value {ival} out of range [0, {max_val}] (width={width})")
+    if not 0 <= ival < 1 << width:
+        raise _field_range_error(name, ival, width)
     return ival
 
 

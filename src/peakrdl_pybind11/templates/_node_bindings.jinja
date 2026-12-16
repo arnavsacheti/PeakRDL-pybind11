@@ -86,6 +86,19 @@ static uint64_t memory_word(const MemoryBase& mem, py::handle value) {
             },
             py::return_value_policy::reference_internal,
             "Access array entry by index")
+        .def("_peakrdl_entry",
+            []({{ level.cls }} &self, size_t i)
+                -> {{ level.value }}& {
+                if (i >= self.size()) {
+                    throw py::index_error("Array index out of range");
+                }
+                return self[i];
+            },
+            py::return_value_policy::reference,
+            "Entry ``i`` without pybind11's hidden keep-alive on this array. "
+            "The Python runtime stores the owning SoC on the entry instead, "
+            "a reference the garbage collector can see, so cached array views "
+            "do not pin the SoC forever.")
         .def("__getitem__",
             [](py::object self_obj, py::slice slice) -> py::list {
                 // Take ``self`` as a ``py::object`` so we can pass the
