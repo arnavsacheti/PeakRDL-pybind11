@@ -17,8 +17,9 @@ from .._rmw import NEUTRAL_ONE, NO_NEUTRAL, rmw_payload
 from ..masters.base import AccessOp, MasterBase
 from ..runtime.errors import AccessError, NotSupportedError, SideEffectError
 from ..runtime.info import ArrayInfo
+from ..runtime.routing import _attribute_child, resolve_path
 from ..runtime.side_effects import check_read_allowed
-from ..runtime.values import FieldValue, RegisterValue
+from ..runtime.values import FieldValue, RegisterValue, _field_range_error
 from .database import (
     CONTAINER,
     FIELD,
@@ -237,7 +238,12 @@ class Node:
         return self._child(name, self._type.child(self._context, name))
 
     def __getitem__(self, name: str, /) -> Node | NodeArray:
-        return self._child(name, self._type.child(self._context, name))
+        """A child by name, or a node by path (``soc["blk.regs[3].ctrl"]``).
+
+        Names are looked up as RDL children, so ones colliding with API
+        methods (``reg["read"]``) still resolve.
+        """
+        return resolve_path(self, name, _item_child)
 
     def __iter__(self) -> Iterator[Node | NodeArray | int]:
         return self._iter_children()
@@ -1448,8 +1454,8 @@ class Register(Node):
             for name, field_value in fields.items():
                 field = descriptor.writable_field(self.path, name)
                 field_value = operator.index(field_value)
-                if field_value < 0 or field_value >= 1 << field.width:
-                    raise ValueError(f"{self.path}.{name} requires an unsigned {field.width}-bit value")
+                if not 0 <= field_value < 1 << field.width:
+                    raise _field_range_error(f"{self.path}.{name}", field_value, field.width)
                 mask |= ((1 << field.width) - 1) << field.lsb
                 value |= field_value << field.lsb
         read = descriptor.rmw_read(self.path, mask, self.is_readable)
@@ -1539,6 +1545,17 @@ class Field(Node):
                 encode=self._type.encode,
             )
         )
+
+
+def _item_child(node: Node | NodeArray, name: str) -> Node | NodeArray:
+    """Path step: RDL children of nodes; attribute projections of arrays."""
+    if not isinstance(node, Node):
+        return _attribute_child(node, name)
+    try:
+        edge = node._type.child(node._context, name)
+    except AttributeError:
+        raise KeyError(name) from None
+    return node._child(name, edge)
 
 
 def _addresses(values: Sequence[int] | np.ndarray) -> np.ndarray:
