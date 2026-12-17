@@ -17,16 +17,17 @@ Pipeline cost
 -------------
 
 .. figure:: _static/benchmarks/release-pipeline.svg
-   :alt: Four line charts showing generation time, wheel build time, generation peak memory, and build peak memory from v0.2.0 through v0.9.0.
+   :alt: Four line charts showing generation time, wheel build time, generation peak memory, and build peak memory from v0.2.0 through v0.10.0.
    :width: 100%
 
    End-to-end generation and clean wheel-build cost for each release milestone.
 
 The generated surface grew substantially while clean build time stayed
-between 4.1 and 5.4 seconds on the reference machine.  From v0.2.0 to v0.9.0,
-generation rose from 22 ms to 81 ms and build peak RSS from 345 MiB to
-501 MiB (510 MiB at v0.8.8); generation peak RSS moved much less, staying
-between 43 MiB and 48 MiB.  For this series, compiler
+between 4.3 and 5.0 seconds on the reference machine.  From v0.2.0 to v0.9.3,
+generation rose from 22 ms to 84 ms; v0.10.0 then cut it to 58 ms.  Build peak
+RSS rose from 346 MiB at v0.2.0 to 513 MiB at v0.8.5, settled near 500 MiB
+through v0.9.3, and reached 531 MiB at v0.10.0.  Generation peak RSS moved much
+less, staying between 43 MiB and 50 MiB.  For this series, compiler
 memory—not generation memory—accounts for the meaningful capacity change.  The
 intentionally small input isolates per-release overhead; it is not a
 register-count scaling study.
@@ -35,7 +36,7 @@ Runtime and artifact cost
 -------------------------
 
 .. figure:: _static/benchmarks/release-runtime-size.svg
-   :alt: Two line charts showing register read and write latency and generated source and wheel size from v0.2.0 through v0.9.0.
+   :alt: Two line charts showing register read and write latency and generated source and wheel size from v0.2.0 through v0.10.0.
    :width: 100%
 
    Direct register-access latency and generated artifact size for the same input.
@@ -44,13 +45,16 @@ The v0.4 read spike records an instructive intermediate design: that release
 rebuilt field metadata by inspecting the generated object on every read.  v0.5
 moved the layout to generated lookup tables, cutting the measured read from
 6.4 microseconds to 1.6 microseconds.  Later releases add richer values,
-batching, runtime services, and the broader target API; by v0.9.0, reads take
-2.35 microseconds and writes take 1.58 microseconds.  The generated sources are
-130 KiB (about 5.3× v0.2.0), while the compiled wheel is 145 KiB (about 1.5×).
+batching, runtime services, and the broader target API; by v0.10.0, reads take
+2.31 microseconds and writes take 1.52 microseconds.  The generated sources are
+139 KiB (about 5.6× v0.2.0), while the compiled wheel is 153 KiB (about 1.6×).
 Between v0.8.5 and v0.8.8, source output grows by just 0.87 KiB and the wheel by
 0.25 KiB, with read/write latency effectively unchanged.  v0.9.0 adds 7.1 KiB of
-source and 6.2 KiB of wheel; its reads take about 6% longer than v0.8.8's
-(2.35 versus 2.21 microseconds) and its writes about 3% longer.
+source and 6.2 KiB of wheel, and its read and write latency stays within
+run-to-run noise of v0.8.8's (2.28 versus 2.26 microseconds for reads, 1.49
+versus 1.57 for writes).  v0.9.3 adds 1.6 KiB of source and 0.1 KiB of wheel
+with unchanged latency; v0.10.0 adds 6.5 KiB of source and 8.1 KiB of wheel,
+again with latency unchanged (2.31 microseconds reads, 1.52 writes).
 
 100k+ scale envelope
 --------------------
@@ -69,18 +73,18 @@ register binding only in the group containing its first instance.
    Current-exporter scaling over the entire contiguous synthetic address region.
 
 The upper point validates every node and every address from ``0x0`` through
-``0x61a80`` before recording a result.  Compile and elaboration take 7.918
-seconds, export takes 13.263 seconds, and full-region validation takes 0.787
-seconds.  The export emits one register binding chunk and 1,039,466,282 bytes
-of source, including 30,045,565 bytes of C++.  The worker peaks at
-3,609.672 MiB RSS; the same 100,001-register shape peaked at 3,609.516 MiB and
-3,607.813 MiB in the field-profile and output-profile sweeps of the same
+``0x61a80`` before recording a result.  Compile and elaboration take 13.611
+seconds, export takes 12.843 seconds, and full-region validation takes 0.618
+seconds.  The export emits one register binding chunk and 1,024,729,558 bytes
+of source, including 27,283,603 bytes of C++.  The worker peaks at
+3,609.047 MiB RSS; the same 100,001-register shape peaked at 3,607.094 MiB and
+3,608.016 MiB in the field-profile and output-profile sweeps of the same
 session.  Parent classes and per-path metadata still grow with instance
 count; register and field class definitions are shared.
 
-A clean 1,000-register / 5,000-field control wheel build takes 6.312 seconds,
-peaks at 571.469 MiB RSS, and produces a 351,405-byte wheel from 10,501,490
-bytes of source, including 359,017 bytes of C++.  Shared native base methods
+A clean 1,000-register / 5,000-field control wheel build takes 7.600 seconds,
+peaks at 597.875 MiB RSS, and produces a 355,662-byte wheel from 10,371,495
+bytes of source, including 336,900 bytes of C++.  Shared native base methods
 and structural register types both contribute to the compact generated C++.
 These observations use the current toolchain below, not the historical
 release-history toolchain.
@@ -126,10 +130,10 @@ width of regular fields, making the sweep useful for distinguishing the cost
 of a field-rich map from the cost of a sparse-looking bit layout.
 
 At 100,001 registers, ``word32`` contains 100,001 fields and emits
-331,048,754 bytes in 5.823 seconds while peaking at 1,777.906 MiB RSS.  The
+316,312,030 bytes in 4.734 seconds while peaking at 1,705.938 MiB RSS.  The
 two eight-flag profiles each contain 800,008 fields.  Packed flags emit
-1,583,480,557 bytes in 18.589 seconds and peak at 4,608.906 MiB; spread flags
-emit 1,587,480,622 bytes in 19.297 seconds and peak at 5,058.859 MiB.  These
+1,568,743,833 bytes in 19.157 seconds and peak at 4,688.578 MiB; spread flags
+emit 1,572,743,898 bytes in 18.727 seconds and peak at 5,071.125 MiB.  These
 single-run differences do not establish that either bit placement is
 intrinsically faster.
 
@@ -196,23 +200,23 @@ table.  Explicit CLI switches override these values for one invocation.
      - Compact
      - Minimal
    * - Total generated source
-     - 1,039,470,458 B
-     - 44,078,615 B
-     - 40,854,411 B
+     - 1,024,733,770 B
+     - 35,329,290 B
+     - 32,027,846 B
    * - Source export
-     - 12.925464 s
-     - 6.486201 s
-     - 5.722892 s
+     - 12.692240 s
+     - 4.788263 s
+     - 4.179187 s
    * - Generation peak RSS
-     - 3,607.813 MiB
-     - 1,825.359 MiB
-     - 1,816.609 MiB
+     - 3,608.016 MiB
+     - 1,702.422 MiB
+     - 1,697.734 MiB
    * - Package-text deflate proxy
-     - 6,504,005 B
-     - 1,089,794 B
-     - 814,102 B
+     - 6,384,925 B
+     - 970,361 B
+     - 693,732 B
 
-The C++ portion is fixed at exactly 30,049,291 bytes in all three profiles;
+The C++ portion is fixed at exactly 27,287,329 bytes in all three profiles;
 the additional savings come from optional Python, schema, stub, and mirrored
 artifacts.  The compressed package-text value is a deterministic deflate proxy,
 not a wheel size.  Peak RSS is the worker-process high-water mark through
@@ -238,12 +242,12 @@ endpoint, rather than inferring the span from the first and last nodes.
 
 At the upper point, only 400,004 bytes contain registers within a
 2,199,023,255,556-byte inclusive region: an address density of
-``1.819e-7``, or about ``0.0000182%``.  Compile and elaboration take 8.373
-seconds, full-address validation takes 0.820 seconds, and export takes 13.581
-seconds.  The worker peaks at 3,626.172 MiB RSS and emits 1,041,375,533 bytes
-of source, including 30,590,328 bytes of C++, in one register binding chunk.
-The contiguous export takes 13.263 seconds, peaks at 3,609.672 MiB, and emits
-1,039,466,282 bytes, including 30,045,565 bytes of C++.
+``1.819e-7``, or about ``0.0000182%``.  Compile and elaboration take 13.833
+seconds, full-address validation takes 0.643 seconds, and export takes 12.842
+seconds.  The worker peaks at 3,624.250 MiB RSS and emits 1,026,638,809 bytes
+of source, including 27,828,366 bytes of C++, in one register binding chunk.
+The contiguous export takes 12.843 seconds, peaks at 3,609.047 MiB, and emits
+1,024,729,558 bytes, including 27,283,603 bytes of C++.
 
 The similar emitted footprints show that output does not grow in proportion
 to address holes.  One-run timing and peak-memory differences are not
@@ -298,9 +302,9 @@ The benchmark code lives in the repository:
    * - Package-text deflate proxy
      - Level-9 deflate size of named text files inside the generated Python package.  It is deterministic comparison data and explicitly not a wheel size.
 
-All series were collected on December 6, 2026 on an Apple M3 Max with
+All series were collected on December 17, 2026 on an Apple M3 Max with
 macOS 27.0.1, CPython 3.13.2 and CMake 4.4.4.  The release series was
-re-collected in one run from v0.2.0 through v0.9.0 with its historical build
+re-collected in one run from v0.2.0 through v0.10.0 with its historical build
 toolchain (pybind11 3.0.4, scikit-build-core 0.10.7, Ninja 1.13.2).  The dense,
 sparse, field-profile and output-profile series use pybind11 3.1.0,
 scikit-build-core 1.1.2 and Ninja 1.13.2.  Only the 1,000-register dense
@@ -309,9 +313,15 @@ measurements even though build tools were installed.
 
 Each envelope payload records its checkout base in ``environment.commit`` and
 whether uncommitted source was included in ``environment.git_dirty``.  The
-refreshed envelopes were measured on a local, unpublished merge of main
-53df797 with #149 and #150 (``environment.commit`` 746ecdb,
+refreshed envelopes were measured on main 8c0e6d5 (after v0.10.0, including the
+typed data-backend loader, array views and small-bug fixes) plus the
+release-series collector commit (``environment.commit`` 400cec5,
 ``git_dirty=false``); they are not measurements of an immutable release tag.
+Compile and elaboration use systemrdl-compiler 1.32.2 and are markedly slower
+here (13.6 seconds at 100,001 registers) than in the December 6 refresh
+(7.9 seconds); export time, which this package controls, is unchanged within
+noise, so compare compile times only within one refresh.
+
 Recreate the JSON and SVGs with:
 
 .. code-block:: console

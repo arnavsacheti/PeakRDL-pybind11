@@ -93,23 +93,23 @@
 <text class="tick" x="1116.0" y="324.0" text-anchor="middle">50</text>
 <line class="axis" x1="742.0" y1="302.0" x2="1116.0" y2="302.0"/>
 <text class="bar-label" x="732.0" y="82.3" text-anchor="end">word32</text>
-<rect class="bar profile-0" x="742.0" y="66.5" width="43.6" height="23.6" rx="2" aria-label="word32: 5.8 seconds"/>
-<text class="bar-value" x="791.6" y="82.3" text-anchor="start">5.8</text>
+<rect class="bar profile-0" x="742.0" y="66.5" width="35.4" height="23.6" rx="2" aria-label="word32: 4.7 seconds"/>
+<text class="bar-value" x="783.4" y="82.3" text-anchor="start">4.7</text>
 <text class="bar-label" x="732.0" y="123.0" text-anchor="end">bytes4</text>
-<rect class="bar profile-1" x="742.0" y="107.2" width="87.6" height="23.6" rx="2" aria-label="bytes4: 12 seconds"/>
-<text class="bar-value" x="835.6" y="123.0" text-anchor="start">12</text>
+<rect class="bar profile-1" x="742.0" y="107.2" width="89.0" height="23.6" rx="2" aria-label="bytes4: 12 seconds"/>
+<text class="bar-value" x="837.0" y="123.0" text-anchor="start">12</text>
 <text class="bar-label" x="732.0" y="163.7" text-anchor="end">mixed 1/8/4</text>
-<rect class="bar profile-2" x="742.0" y="147.9" width="87.5" height="23.6" rx="2" aria-label="mixed 1/8/4: 12 seconds"/>
-<text class="bar-value" x="835.5" y="163.7" text-anchor="start">12</text>
+<rect class="bar profile-2" x="742.0" y="147.9" width="93.2" height="23.6" rx="2" aria-label="mixed 1/8/4: 12 seconds"/>
+<text class="bar-value" x="841.2" y="163.7" text-anchor="start">12</text>
 <text class="bar-label" x="732.0" y="204.3" text-anchor="end">nibbles5</text>
-<rect class="bar profile-3" x="742.0" y="188.5" width="99.4" height="23.6" rx="2" aria-label="nibbles5: 13 seconds"/>
-<text class="bar-value" x="847.4" y="204.3" text-anchor="start">13</text>
+<rect class="bar profile-3" x="742.0" y="188.5" width="94.3" height="23.6" rx="2" aria-label="nibbles5: 13 seconds"/>
+<text class="bar-value" x="842.3" y="204.3" text-anchor="start">13</text>
 <text class="bar-label" x="732.0" y="245.0" text-anchor="end">flags8 packed</text>
-<rect class="bar profile-4" x="742.0" y="229.2" width="139.0" height="23.6" rx="2" aria-label="flags8 packed: 19 seconds"/>
-<text class="bar-value" x="887.0" y="245.0" text-anchor="start">19</text>
+<rect class="bar profile-4" x="742.0" y="229.2" width="143.3" height="23.6" rx="2" aria-label="flags8 packed: 19 seconds"/>
+<text class="bar-value" x="891.3" y="245.0" text-anchor="start">19</text>
 <text class="bar-label" x="732.0" y="285.7" text-anchor="end">flags8 spread</text>
-<rect class="bar profile-5" x="742.0" y="269.9" width="144.3" height="23.6" rx="2" aria-label="flags8 spread: 19 seconds"/>
-<text class="bar-value" x="892.3" y="285.7" text-anchor="start">19</text>
+<rect class="bar profile-5" x="742.0" y="269.9" width="140.1" height="23.6" rx="2" aria-label="flags8 spread: 19 seconds"/>
+<text class="bar-value" x="888.1" y="285.7" text-anchor="start">19</text>
 </g>
 <g class="panel" aria-label="Generation peak memory">
 <text class="panel-title" x="20.0" y="391.0">Generation peak memory</text>
@@ -126,23 +126,23 @@
 <text class="tick" x="536.0" y="680.0" text-anchor="middle">10000</text>
 <line class="axis" x1="162.0" y1="658.0" x2="536.0" y2="658.0"/>
 <text class="bar-label" x="152.0" y="438.3" text-anchor="end">word32</text>
-<rect class="bar profile-0" x="162.0" y="422.5" width="66.5" height="23.6" rx="2" aria-label="word32: 1778 MiB RSS"/>
-<text class="bar-value" x="234.5" y="438.3" text-anchor="start">1778</text>
+<rect class="bar profile-0" x="162.0" y="422.5" width="63.8" height="23.6" rx="2" aria-label="word32: 1706 MiB RSS"/>
+<text class="bar-value" x="231.8" y="438.3" text-anchor="start">1706</text>
 <text class="bar-label" x="152.0" y="479.0" text-anchor="end">bytes4</text>
-<rect class="bar profile-1" x="162.0" y="463.2" width="118.2" height="23.6" rx="2" aria-label="bytes4: 3160 MiB RSS"/>
-<text class="bar-value" x="286.2" y="479.0" text-anchor="start">3160</text>
+<rect class="bar profile-1" x="162.0" y="463.2" width="117.4" height="23.6" rx="2" aria-label="bytes4: 3138 MiB RSS"/>
+<text class="bar-value" x="285.4" y="479.0" text-anchor="start">3138</text>
 <text class="bar-label" x="152.0" y="519.7" text-anchor="end">mixed 1/8/4</text>
-<rect class="bar profile-2" x="162.0" y="503.9" width="123.9" height="23.6" rx="2" aria-label="mixed 1/8/4: 3313 MiB RSS"/>
-<text class="bar-value" x="291.9" y="519.7" text-anchor="start">3313</text>
+<rect class="bar profile-2" x="162.0" y="503.9" width="123.1" height="23.6" rx="2" aria-label="mixed 1/8/4: 3292 MiB RSS"/>
+<text class="bar-value" x="291.1" y="519.7" text-anchor="start">3292</text>
 <text class="bar-label" x="152.0" y="560.3" text-anchor="end">nibbles5</text>
-<rect class="bar profile-3" x="162.0" y="544.5" width="135.0" height="23.6" rx="2" aria-label="nibbles5: 3610 MiB RSS"/>
-<text class="bar-value" x="303.0" y="560.3" text-anchor="start">3610</text>
+<rect class="bar profile-3" x="162.0" y="544.5" width="134.9" height="23.6" rx="2" aria-label="nibbles5: 3607 MiB RSS"/>
+<text class="bar-value" x="302.9" y="560.3" text-anchor="start">3607</text>
 <text class="bar-label" x="152.0" y="601.0" text-anchor="end">flags8 packed</text>
-<rect class="bar profile-4" x="162.0" y="585.2" width="172.4" height="23.6" rx="2" aria-label="flags8 packed: 4609 MiB RSS"/>
-<text class="bar-value" x="340.4" y="601.0" text-anchor="start">4609</text>
+<rect class="bar profile-4" x="162.0" y="585.2" width="175.4" height="23.6" rx="2" aria-label="flags8 packed: 4689 MiB RSS"/>
+<text class="bar-value" x="343.4" y="601.0" text-anchor="start">4689</text>
 <text class="bar-label" x="152.0" y="641.7" text-anchor="end">flags8 spread</text>
-<rect class="bar profile-5" x="162.0" y="625.9" width="189.2" height="23.6" rx="2" aria-label="flags8 spread: 5059 MiB RSS"/>
-<text class="bar-value" x="357.2" y="641.7" text-anchor="start">5059</text>
+<rect class="bar profile-5" x="162.0" y="625.9" width="189.7" height="23.6" rx="2" aria-label="flags8 spread: 5071 MiB RSS"/>
+<text class="bar-value" x="357.7" y="641.7" text-anchor="start">5071</text>
 </g>
 <g class="panel" aria-label="Generated source footprint">
 <text class="panel-title" x="600.0" y="391.0">Generated source footprint</text>
@@ -159,22 +159,22 @@
 <text class="tick" x="1116.0" y="680.0" text-anchor="middle">2</text>
 <line class="axis" x1="742.0" y1="658.0" x2="1116.0" y2="658.0"/>
 <text class="bar-label" x="732.0" y="438.3" text-anchor="end">word32</text>
-<rect class="bar profile-0" x="742.0" y="422.5" width="57.7" height="23.6" rx="2" aria-label="word32: 0.31 GiB"/>
-<text class="bar-value" x="805.7" y="438.3" text-anchor="start">0.31</text>
+<rect class="bar profile-0" x="742.0" y="422.5" width="55.1" height="23.6" rx="2" aria-label="word32: 0.29 GiB"/>
+<text class="bar-value" x="803.1" y="438.3" text-anchor="start">0.29</text>
 <text class="bar-label" x="732.0" y="479.0" text-anchor="end">bytes4</text>
-<rect class="bar profile-1" x="742.0" y="463.2" width="151.4" height="23.6" rx="2" aria-label="bytes4: 0.81 GiB"/>
-<text class="bar-value" x="899.4" y="479.0" text-anchor="start">0.81</text>
+<rect class="bar profile-1" x="742.0" y="463.2" width="148.9" height="23.6" rx="2" aria-label="bytes4: 0.8 GiB"/>
+<text class="bar-value" x="896.9" y="479.0" text-anchor="start">0.8</text>
 <text class="bar-label" x="732.0" y="519.7" text-anchor="end">mixed 1/8/4</text>
-<rect class="bar profile-2" x="742.0" y="503.9" width="161.7" height="23.6" rx="2" aria-label="mixed 1/8/4: 0.86 GiB"/>
-<text class="bar-value" x="909.7" y="519.7" text-anchor="start">0.86</text>
+<rect class="bar profile-2" x="742.0" y="503.9" width="159.1" height="23.6" rx="2" aria-label="mixed 1/8/4: 0.85 GiB"/>
+<text class="bar-value" x="907.1" y="519.7" text-anchor="start">0.85</text>
 <text class="bar-label" x="732.0" y="560.3" text-anchor="end">nibbles5</text>
-<rect class="bar profile-3" x="742.0" y="544.5" width="181.0" height="23.6" rx="2" aria-label="nibbles5: 0.97 GiB"/>
-<text class="bar-value" x="929.0" y="560.3" text-anchor="start">0.97</text>
+<rect class="bar profile-3" x="742.0" y="544.5" width="178.5" height="23.6" rx="2" aria-label="nibbles5: 0.95 GiB"/>
+<text class="bar-value" x="926.5" y="560.3" text-anchor="start">0.95</text>
 <text class="bar-label" x="732.0" y="601.0" text-anchor="end">flags8 packed</text>
-<rect class="bar profile-4" x="742.0" y="585.2" width="275.8" height="23.6" rx="2" aria-label="flags8 packed: 1.5 GiB"/>
-<text class="bar-value" x="1023.8" y="601.0" text-anchor="start">1.5</text>
+<rect class="bar profile-4" x="742.0" y="585.2" width="273.2" height="23.6" rx="2" aria-label="flags8 packed: 1.5 GiB"/>
+<text class="bar-value" x="1021.2" y="601.0" text-anchor="start">1.5</text>
 <text class="bar-label" x="732.0" y="641.7" text-anchor="end">flags8 spread</text>
-<rect class="bar profile-5" x="742.0" y="625.9" width="276.5" height="23.6" rx="2" aria-label="flags8 spread: 1.5 GiB"/>
-<text class="bar-value" x="1024.5" y="641.7" text-anchor="start">1.5</text>
+<rect class="bar profile-5" x="742.0" y="625.9" width="273.9" height="23.6" rx="2" aria-label="flags8 spread: 1.5 GiB"/>
+<text class="bar-value" x="1021.9" y="641.7" text-anchor="start">1.5</text>
 </g>
 </svg>

@@ -60,14 +60,14 @@
 <text class="tick" x="536.0" y="324.0" text-anchor="middle">2</text>
 <line class="axis" x1="162.0" y1="302.0" x2="536.0" y2="302.0"/>
 <text class="bar-label" x="152.0" y="102.7" text-anchor="end">Full</text>
-<rect class="bar profile-0" x="162.0" y="86.7" width="181.0" height="24.0" rx="2" aria-label="Full: 0.97 GiB"/>
-<text class="bar-value" x="349.0" y="102.7" text-anchor="start">0.97</text>
+<rect class="bar profile-0" x="162.0" y="86.7" width="178.5" height="24.0" rx="2" aria-label="Full: 0.95 GiB"/>
+<text class="bar-value" x="346.5" y="102.7" text-anchor="start">0.95</text>
 <text class="bar-label" x="152.0" y="184.0" text-anchor="end">Compact</text>
-<rect class="bar profile-1" x="162.0" y="168.0" width="7.7" height="24.0" rx="2" aria-label="Compact: 0.04 GiB"/>
-<text class="bar-value" x="175.7" y="184.0" text-anchor="start">0.04</text>
+<rect class="bar profile-1" x="162.0" y="168.0" width="6.2" height="24.0" rx="2" aria-label="Compact: 0.03 GiB"/>
+<text class="bar-value" x="174.2" y="184.0" text-anchor="start">0.03</text>
 <text class="bar-label" x="152.0" y="265.3" text-anchor="end">Minimal</text>
-<rect class="bar profile-2" x="162.0" y="249.3" width="7.1" height="24.0" rx="2" aria-label="Minimal: 0.04 GiB"/>
-<text class="bar-value" x="175.1" y="265.3" text-anchor="start">0.04</text>
+<rect class="bar profile-2" x="162.0" y="249.3" width="5.6" height="24.0" rx="2" aria-label="Minimal: 0.03 GiB"/>
+<text class="bar-value" x="173.6" y="265.3" text-anchor="start">0.03</text>
 </g>
 <g class="panel" aria-label="Source export time">
 <text class="panel-title" x="600.0" y="35.0">Source export time</text>
@@ -84,14 +84,14 @@
 <text class="tick" x="1116.0" y="324.0" text-anchor="middle">20</text>
 <line class="axis" x1="742.0" y1="302.0" x2="1116.0" y2="302.0"/>
 <text class="bar-label" x="732.0" y="102.7" text-anchor="end">Full</text>
-<rect class="bar profile-0" x="742.0" y="86.7" width="241.7" height="24.0" rx="2" aria-label="Full: 13 seconds"/>
-<text class="bar-value" x="989.7" y="102.7" text-anchor="start">13</text>
+<rect class="bar profile-0" x="742.0" y="86.7" width="237.3" height="24.0" rx="2" aria-label="Full: 13 seconds"/>
+<text class="bar-value" x="985.3" y="102.7" text-anchor="start">13</text>
 <text class="bar-label" x="732.0" y="184.0" text-anchor="end">Compact</text>
-<rect class="bar profile-1" x="742.0" y="168.0" width="121.3" height="24.0" rx="2" aria-label="Compact: 6.5 seconds"/>
-<text class="bar-value" x="869.3" y="184.0" text-anchor="start">6.5</text>
+<rect class="bar profile-1" x="742.0" y="168.0" width="89.5" height="24.0" rx="2" aria-label="Compact: 4.8 seconds"/>
+<text class="bar-value" x="837.5" y="184.0" text-anchor="start">4.8</text>
 <text class="bar-label" x="732.0" y="265.3" text-anchor="end">Minimal</text>
-<rect class="bar profile-2" x="742.0" y="249.3" width="107.0" height="24.0" rx="2" aria-label="Minimal: 5.7 seconds"/>
-<text class="bar-value" x="855.0" y="265.3" text-anchor="start">5.7</text>
+<rect class="bar profile-2" x="742.0" y="249.3" width="78.2" height="24.0" rx="2" aria-label="Minimal: 4.2 seconds"/>
+<text class="bar-value" x="826.2" y="265.3" text-anchor="start">4.2</text>
 </g>
 <g class="panel" aria-label="Generation peak memory">
 <text class="panel-title" x="20.0" y="391.0">Generation peak memory</text>
@@ -108,14 +108,14 @@
 <text class="tick" x="536.0" y="680.0" text-anchor="middle">5</text>
 <line class="axis" x1="162.0" y1="658.0" x2="536.0" y2="658.0"/>
 <text class="bar-label" x="152.0" y="458.7" text-anchor="end">Full</text>
-<rect class="bar profile-0" x="162.0" y="442.7" width="263.5" height="24.0" rx="2" aria-label="Full: 3.5 GiB RSS"/>
-<text class="bar-value" x="431.5" y="458.7" text-anchor="start">3.5</text>
+<rect class="bar profile-0" x="162.0" y="442.7" width="263.6" height="24.0" rx="2" aria-label="Full: 3.5 GiB RSS"/>
+<text class="bar-value" x="431.6" y="458.7" text-anchor="start">3.5</text>
 <text class="bar-label" x="152.0" y="540.0" text-anchor="end">Compact</text>
-<rect class="bar profile-1" x="162.0" y="524.0" width="133.3" height="24.0" rx="2" aria-label="Compact: 1.8 GiB RSS"/>
-<text class="bar-value" x="301.3" y="540.0" text-anchor="start">1.8</text>
+<rect class="bar profile-1" x="162.0" y="524.0" width="124.4" height="24.0" rx="2" aria-label="Compact: 1.7 GiB RSS"/>
+<text class="bar-value" x="292.4" y="540.0" text-anchor="start">1.7</text>
 <text class="bar-label" x="152.0" y="621.3" text-anchor="end">Minimal</text>
-<rect class="bar profile-2" x="162.0" y="605.3" width="132.7" height="24.0" rx="2" aria-label="Minimal: 1.8 GiB RSS"/>
-<text class="bar-value" x="300.7" y="621.3" text-anchor="start">1.8</text>
+<rect class="bar profile-2" x="162.0" y="605.3" width="124.0" height="24.0" rx="2" aria-label="Minimal: 1.7 GiB RSS"/>
+<text class="bar-value" x="292.0" y="621.3" text-anchor="start">1.7</text>
 </g>
 <g class="panel" aria-label="Package-text deflate proxy">
 <text class="panel-title" x="600.0" y="391.0">Package-text deflate proxy</text>
@@ -132,13 +132,13 @@
 <text class="tick" x="1116.0" y="680.0" text-anchor="middle">10</text>
 <line class="axis" x1="742.0" y1="658.0" x2="1116.0" y2="658.0"/>
 <text class="bar-label" x="732.0" y="458.7" text-anchor="end">Full</text>
-<rect class="bar profile-0" x="742.0" y="442.7" width="232.0" height="24.0" rx="2" aria-label="Full: 6.2 MiB · NOT WHEEL SIZE"/>
-<text class="bar-value" x="980.0" y="458.7" text-anchor="start">6.2</text>
+<rect class="bar profile-0" x="742.0" y="442.7" width="227.7" height="24.0" rx="2" aria-label="Full: 6.1 MiB · NOT WHEEL SIZE"/>
+<text class="bar-value" x="975.7" y="458.7" text-anchor="start">6.1</text>
 <text class="bar-label" x="732.0" y="540.0" text-anchor="end">Compact</text>
-<rect class="bar profile-1" x="742.0" y="524.0" width="38.9" height="24.0" rx="2" aria-label="Compact: 1 MiB · NOT WHEEL SIZE"/>
-<text class="bar-value" x="786.9" y="540.0" text-anchor="start">1</text>
+<rect class="bar profile-1" x="742.0" y="524.0" width="34.6" height="24.0" rx="2" aria-label="Compact: 0.93 MiB · NOT WHEEL SIZE"/>
+<text class="bar-value" x="782.6" y="540.0" text-anchor="start">0.93</text>
 <text class="bar-label" x="732.0" y="621.3" text-anchor="end">Minimal</text>
-<rect class="bar profile-2" x="742.0" y="605.3" width="29.0" height="24.0" rx="2" aria-label="Minimal: 0.78 MiB · NOT WHEEL SIZE"/>
-<text class="bar-value" x="777.0" y="621.3" text-anchor="start">0.78</text>
+<rect class="bar profile-2" x="742.0" y="605.3" width="24.7" height="24.0" rx="2" aria-label="Minimal: 0.66 MiB · NOT WHEEL SIZE"/>
+<text class="bar-value" x="772.7" y="621.3" text-anchor="start">0.66</text>
 </g>
 </svg>
