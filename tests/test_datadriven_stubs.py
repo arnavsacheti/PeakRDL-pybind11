@@ -143,12 +143,16 @@ if __name__ == "__main__":
 """
 
 # Each line must fail type checking with the given pyrefly error code.
+# modify() is overloaded ((value, mask) or field keywords): a keyword misuse
+# is checked against the keyword overload, a mixed call matches neither.
 BAD = {
     "soc.blk[0].ctrl.modify(enabel=1)": "unexpected-keyword",
     "soc.blk[0].ctrl.modify(status=1)": "unexpected-keyword",
     'soc.blk[0].ctrl.modify(enable="1")': "bad-argument-type",
+    "soc.blk[0].ctrl.modify(1)": "no-matching-overload",
+    "soc.blk[0].ctrl.modify(1, 1, enable=1)": "no-matching-overload",
     'soc.blk[0].ctrl.write_fields(gain="x")': "bad-argument-type",
-    "soc.big.modify(v=1, enable=1)": "unexpected-keyword",
+    "soc.big.modify(v=1, enable=1)": "no-matching-overload",
     "soc.blk[:].ctrl.modify(enabel=1)": "unexpected-keyword",
     "words: int = soc.ram[0:4]": "bad-assignment",
     "soc.ram[0].read()": "missing-attribute",
@@ -211,6 +215,26 @@ def test_export_without_stubs_removes_only_its_own_loader(tmp_path: Path) -> Non
     (out / "top.py").write_text("MINE = 1\n")
     export_datadriven(root, out, gen_pyi=False)
     assert (out / "top.py").read_text() == "MINE = 1\n"
+
+
+def test_export_without_stubs_keeps_a_handwritten_stub(tmp_path: Path) -> None:
+    root = compile_rdl(tmp_path, RDL)
+    out = tmp_path / "out"
+    export_datadriven(root, out)
+    (out / "top.pyi").write_text("MINE: int\n")  # Generated loader, user's own stub.
+    export_datadriven(root, out, gen_pyi=False)
+    assert sorted(path.name for path in out.iterdir()) == ["registers.npz", "top.pyi"]
+    assert (out / "top.pyi").read_text() == "MINE: int\n"
+
+
+def test_modify_stub_has_a_positional_and_a_keyword_overload(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    export_datadriven(compile_rdl(tmp_path, RDL), out)
+    stub = (out / "top.pyi").read_text()
+    assert "    def modify(self, value: int, mask: int, /) -> None: ..." in stub
+    assert "    def modify(self, /, *, enable: int = ..., mode: mode_e | int = ..., gain: int = ...) -> None: ..." in stub
+    # (value, mask) is never optional, so modify(1) and modify(1, 1, enable=1) match no overload.
+    assert "value: int = ..." not in stub and "mask: int = ..." not in stub
 
 
 def test_stub_types_the_design_and_rejects_mistakes(tmp_path: Path) -> None:

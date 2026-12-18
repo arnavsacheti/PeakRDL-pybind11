@@ -54,7 +54,14 @@ class {{ cls.name }}({{ cls.base }}):
     def read_block(self, start: int, count: int) -> NDArray[{{ cls.dtype }}]: ...
 {% endif %}
 {% if cls.modify is not none %}
-    def modify({{ cls.modify }}) -> None: ...{{ "  # type: ignore[override]" if cls.narrows }}
+{% for parameters in cls.modify %}
+{% if cls.modify | length > 1 %}
+    @overload
+    def modify({{ parameters }}) -> None: ...{{ "  # type: ignore[override]" if loop.first and cls.narrows }}
+{% else %}
+    def modify({{ parameters }}) -> None: ...{{ "  # type: ignore[override]" if cls.narrows }}
+{% endif %}
+{% endfor %}
 {% endif %}
 {% if cls.write_fields is not none %}
     def write_fields({{ cls.write_fields }}) -> None: ...{{ "  # type: ignore[override]" if cls.narrows }}
