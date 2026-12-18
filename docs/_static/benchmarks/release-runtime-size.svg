@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" role="img" aria-labelledby="title description">
 <title id="title">Runtime access latency and artifact size across PeakRDL-pybind11 releases</title>
-<desc id="description">Two line charts compare register read and write latency and generated source and wheel size from v0.2.0 through v0.9.0.</desc>
+<desc id="description">Two line charts compare register read and write latency and generated source and wheel size from v0.2.0 through v0.10.0.</desc>
 <style>
             :root { color-scheme: light dark; }
             .panel-title, .value-label, .legend { fill: #172033; }
@@ -41,36 +41,42 @@
 <text class="tick" x="66.0" y="46.0" text-anchor="end">10</text>
 <line class="axis" x1="74.0" y1="246.0" x2="436.0" y2="246.0"/>
 <text class="tick" x="74.0" y="268.0" text-anchor="middle">v0.2.0</text>
-<text class="tick" x="119.2" y="268.0" text-anchor="middle">v0.4.0</text>
-<text class="tick" x="164.5" y="268.0" text-anchor="middle">v0.5.0</text>
-<text class="tick" x="209.8" y="268.0" text-anchor="middle">v0.6.0</text>
-<text class="tick" x="255.0" y="268.0" text-anchor="middle">v0.7.0</text>
-<text class="tick" x="300.2" y="268.0" text-anchor="middle">v0.8.5</text>
-<text class="tick" x="345.5" y="268.0" text-anchor="middle">v0.8.7</text>
-<text class="tick" x="390.8" y="268.0" text-anchor="middle">v0.8.8</text>
-<text class="tick" x="436.0" y="268.0" text-anchor="middle">v0.9.0</text>
-<polyline class="series series-a" points="74.0,239.7 119.2,116.2 164.5,213.3 209.8,212.4 255.0,197.2 300.2,201.2 345.5,201.0 390.8,200.9 436.0,198.0" aria-label="Read"/>
-<circle class="point series-a" cx="74.0" cy="239.7" r="3.5"/>
-<circle class="point series-a" cx="119.2" cy="116.2" r="3.5"/>
-<circle class="point series-a" cx="164.5" cy="213.3" r="3.5"/>
-<circle class="point series-a" cx="209.8" cy="212.4" r="3.5"/>
-<circle class="point series-a" cx="255.0" cy="197.2" r="3.5"/>
-<circle class="point series-a" cx="300.2" cy="201.2" r="3.5"/>
-<circle class="point series-a" cx="345.5" cy="201.0" r="3.5"/>
-<circle class="point series-a" cx="390.8" cy="200.9" r="3.5"/>
-<circle class="point series-a" cx="436.0" cy="198.0" r="3.5"/>
-<text class="value-label" x="432.0" y="189.0" text-anchor="end">2.4</text>
-<polyline class="series series-b" points="74.0,239.4 119.2,237.8 164.5,234.8 209.8,234.5 255.0,225.0 300.2,215.0 345.5,214.3 390.8,214.7 436.0,213.7" aria-label="Write"/>
-<circle class="point series-b" cx="74.0" cy="239.4" r="3.5"/>
-<circle class="point series-b" cx="119.2" cy="237.8" r="3.5"/>
-<circle class="point series-b" cx="164.5" cy="234.8" r="3.5"/>
-<circle class="point series-b" cx="209.8" cy="234.5" r="3.5"/>
-<circle class="point series-b" cx="255.0" cy="225.0" r="3.5"/>
-<circle class="point series-b" cx="300.2" cy="215.0" r="3.5"/>
-<circle class="point series-b" cx="345.5" cy="214.3" r="3.5"/>
-<circle class="point series-b" cx="390.8" cy="214.7" r="3.5"/>
-<circle class="point series-b" cx="436.0" cy="213.7" r="3.5"/>
-<text class="value-label" x="432.0" y="229.7" text-anchor="end">1.6</text>
+<text class="tick" x="110.2" y="268.0" text-anchor="middle">v0.4.0</text>
+<text class="tick" x="146.4" y="268.0" text-anchor="middle">v0.5.0</text>
+<text class="tick" x="182.6" y="268.0" text-anchor="middle">v0.6.0</text>
+<text class="tick" x="218.8" y="268.0" text-anchor="middle">v0.7.0</text>
+<text class="tick" x="255.0" y="268.0" text-anchor="middle">v0.8.5</text>
+<text class="tick" x="291.2" y="268.0" text-anchor="middle">v0.8.7</text>
+<text class="tick" x="327.4" y="268.0" text-anchor="middle">v0.8.8</text>
+<text class="tick" x="363.6" y="268.0" text-anchor="middle">v0.9.0</text>
+<text class="tick" x="399.8" y="268.0" text-anchor="middle">v0.9.3</text>
+<text class="tick" x="436.0" y="268.0" text-anchor="middle">v0.10.0</text>
+<polyline class="series series-a" points="74.0,239.5 110.2,116.4 146.4,213.5 182.6,213.0 218.8,196.3 255.0,200.1 291.2,199.0 327.4,199.8 363.6,199.6 399.8,199.4 436.0,198.8" aria-label="Read"/>
+<circle class="point series-a" cx="74.0" cy="239.5" r="3.5"/>
+<circle class="point series-a" cx="110.2" cy="116.4" r="3.5"/>
+<circle class="point series-a" cx="146.4" cy="213.5" r="3.5"/>
+<circle class="point series-a" cx="182.6" cy="213.0" r="3.5"/>
+<circle class="point series-a" cx="218.8" cy="196.3" r="3.5"/>
+<circle class="point series-a" cx="255.0" cy="200.1" r="3.5"/>
+<circle class="point series-a" cx="291.2" cy="199.0" r="3.5"/>
+<circle class="point series-a" cx="327.4" cy="199.8" r="3.5"/>
+<circle class="point series-a" cx="363.6" cy="199.6" r="3.5"/>
+<circle class="point series-a" cx="399.8" cy="199.4" r="3.5"/>
+<circle class="point series-a" cx="436.0" cy="198.8" r="3.5"/>
+<text class="value-label" x="432.0" y="189.8" text-anchor="end">2.3</text>
+<polyline class="series series-b" points="74.0,239.2 110.2,237.7 146.4,234.9 182.6,234.6 218.8,224.8 255.0,214.4 291.2,214.3 327.4,214.0 363.6,215.6 399.8,214.6 436.0,215.0" aria-label="Write"/>
+<circle class="point series-b" cx="74.0" cy="239.2" r="3.5"/>
+<circle class="point series-b" cx="110.2" cy="237.7" r="3.5"/>
+<circle class="point series-b" cx="146.4" cy="234.9" r="3.5"/>
+<circle class="point series-b" cx="182.6" cy="234.6" r="3.5"/>
+<circle class="point series-b" cx="218.8" cy="224.8" r="3.5"/>
+<circle class="point series-b" cx="255.0" cy="214.4" r="3.5"/>
+<circle class="point series-b" cx="291.2" cy="214.3" r="3.5"/>
+<circle class="point series-b" cx="327.4" cy="214.0" r="3.5"/>
+<circle class="point series-b" cx="363.6" cy="215.6" r="3.5"/>
+<circle class="point series-b" cx="399.8" cy="214.6" r="3.5"/>
+<circle class="point series-b" cx="436.0" cy="215.0" r="3.5"/>
+<text class="value-label" x="432.0" y="231.0" text-anchor="end">1.5</text>
 <line class="series series-a" x1="81.0" y1="52.0" x2="99.0" y2="52.0"/>
 <text class="legend" x="106.0" y="56.0">Read</text>
 <line class="series series-b" x1="81.0" y1="70.0" x2="99.0" y2="70.0"/>
@@ -91,36 +97,42 @@
 <text class="tick" x="516.0" y="46.0" text-anchor="end">200</text>
 <line class="axis" x1="524.0" y1="246.0" x2="886.0" y2="246.0"/>
 <text class="tick" x="524.0" y="268.0" text-anchor="middle">v0.2.0</text>
-<text class="tick" x="569.2" y="268.0" text-anchor="middle">v0.4.0</text>
-<text class="tick" x="614.5" y="268.0" text-anchor="middle">v0.5.0</text>
-<text class="tick" x="659.8" y="268.0" text-anchor="middle">v0.6.0</text>
-<text class="tick" x="705.0" y="268.0" text-anchor="middle">v0.7.0</text>
-<text class="tick" x="750.2" y="268.0" text-anchor="middle">v0.8.5</text>
-<text class="tick" x="795.5" y="268.0" text-anchor="middle">v0.8.7</text>
-<text class="tick" x="840.8" y="268.0" text-anchor="middle">v0.8.8</text>
-<text class="tick" x="886.0" y="268.0" text-anchor="middle">v0.9.0</text>
-<polyline class="series series-a" points="524.0,220.9 569.2,215.3 614.5,213.4 659.8,196.4 705.0,155.2 750.2,121.0 795.5,120.1 840.8,120.1 886.0,112.9" aria-label="Sources"/>
+<text class="tick" x="560.2" y="268.0" text-anchor="middle">v0.4.0</text>
+<text class="tick" x="596.4" y="268.0" text-anchor="middle">v0.5.0</text>
+<text class="tick" x="632.6" y="268.0" text-anchor="middle">v0.6.0</text>
+<text class="tick" x="668.8" y="268.0" text-anchor="middle">v0.7.0</text>
+<text class="tick" x="705.0" y="268.0" text-anchor="middle">v0.8.5</text>
+<text class="tick" x="741.2" y="268.0" text-anchor="middle">v0.8.7</text>
+<text class="tick" x="777.4" y="268.0" text-anchor="middle">v0.8.8</text>
+<text class="tick" x="813.6" y="268.0" text-anchor="middle">v0.9.0</text>
+<text class="tick" x="849.8" y="268.0" text-anchor="middle">v0.9.3</text>
+<text class="tick" x="886.0" y="268.0" text-anchor="middle">v0.10.0</text>
+<polyline class="series series-a" points="524.0,220.9 560.2,215.3 596.4,213.4 632.6,196.4 668.8,155.2 705.0,121.0 741.2,120.1 777.4,120.1 813.6,112.9 849.8,111.3 886.0,104.7" aria-label="Sources"/>
 <circle class="point series-a" cx="524.0" cy="220.9" r="3.5"/>
-<circle class="point series-a" cx="569.2" cy="215.3" r="3.5"/>
-<circle class="point series-a" cx="614.5" cy="213.4" r="3.5"/>
-<circle class="point series-a" cx="659.8" cy="196.4" r="3.5"/>
-<circle class="point series-a" cx="705.0" cy="155.2" r="3.5"/>
-<circle class="point series-a" cx="750.2" cy="121.0" r="3.5"/>
-<circle class="point series-a" cx="795.5" cy="120.1" r="3.5"/>
-<circle class="point series-a" cx="840.8" cy="120.1" r="3.5"/>
-<circle class="point series-a" cx="886.0" cy="112.9" r="3.5"/>
-<text class="value-label" x="882.0" y="128.9" text-anchor="end">130</text>
-<polyline class="series series-b" points="524.0,147.3 569.2,143.4 614.5,143.2 659.8,126.9 705.0,106.7 750.2,104.6 795.5,104.4 840.8,104.4 886.0,98.0" aria-label="Wheel"/>
+<circle class="point series-a" cx="560.2" cy="215.3" r="3.5"/>
+<circle class="point series-a" cx="596.4" cy="213.4" r="3.5"/>
+<circle class="point series-a" cx="632.6" cy="196.4" r="3.5"/>
+<circle class="point series-a" cx="668.8" cy="155.2" r="3.5"/>
+<circle class="point series-a" cx="705.0" cy="121.0" r="3.5"/>
+<circle class="point series-a" cx="741.2" cy="120.1" r="3.5"/>
+<circle class="point series-a" cx="777.4" cy="120.1" r="3.5"/>
+<circle class="point series-a" cx="813.6" cy="112.9" r="3.5"/>
+<circle class="point series-a" cx="849.8" cy="111.3" r="3.5"/>
+<circle class="point series-a" cx="886.0" cy="104.7" r="3.5"/>
+<text class="value-label" x="882.0" y="120.7" text-anchor="end">139</text>
+<polyline class="series series-b" points="524.0,147.3 560.2,143.4 596.4,143.2 632.6,126.9 668.8,106.7 705.0,104.6 741.2,104.4 777.4,104.4 813.6,98.0 849.8,97.9 886.0,89.7" aria-label="Wheel"/>
 <circle class="point series-b" cx="524.0" cy="147.3" r="3.5"/>
-<circle class="point series-b" cx="569.2" cy="143.4" r="3.5"/>
-<circle class="point series-b" cx="614.5" cy="143.2" r="3.5"/>
-<circle class="point series-b" cx="659.8" cy="126.9" r="3.5"/>
-<circle class="point series-b" cx="705.0" cy="106.7" r="3.5"/>
-<circle class="point series-b" cx="750.2" cy="104.6" r="3.5"/>
-<circle class="point series-b" cx="795.5" cy="104.4" r="3.5"/>
-<circle class="point series-b" cx="840.8" cy="104.4" r="3.5"/>
-<circle class="point series-b" cx="886.0" cy="98.0" r="3.5"/>
-<text class="value-label" x="882.0" y="89.0" text-anchor="end">145</text>
+<circle class="point series-b" cx="560.2" cy="143.4" r="3.5"/>
+<circle class="point series-b" cx="596.4" cy="143.2" r="3.5"/>
+<circle class="point series-b" cx="632.6" cy="126.9" r="3.5"/>
+<circle class="point series-b" cx="668.8" cy="106.7" r="3.5"/>
+<circle class="point series-b" cx="705.0" cy="104.6" r="3.5"/>
+<circle class="point series-b" cx="741.2" cy="104.4" r="3.5"/>
+<circle class="point series-b" cx="777.4" cy="104.4" r="3.5"/>
+<circle class="point series-b" cx="813.6" cy="98.0" r="3.5"/>
+<circle class="point series-b" cx="849.8" cy="97.9" r="3.5"/>
+<circle class="point series-b" cx="886.0" cy="89.7" r="3.5"/>
+<text class="value-label" x="882.0" y="80.7" text-anchor="end">153</text>
 <line class="series series-a" x1="531.0" y1="52.0" x2="549.0" y2="52.0"/>
 <text class="legend" x="556.0" y="56.0">Sources</text>
 <line class="series series-b" x1="531.0" y1="70.0" x2="549.0" y2="70.0"/>
