@@ -42,6 +42,7 @@ DEFAULT_REFS = (
     "v0.9.0",
     "v0.9.3",
     "v0.10.0",
+    "v0.11.0",
 )
 SOC_NAME = "release_bench"
 
