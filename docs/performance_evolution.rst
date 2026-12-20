@@ -25,7 +25,7 @@ Pipeline cost
 The generated surface grew substantially while clean build time stayed
 between 4.3 and 5.0 seconds on the reference machine.  From v0.2.0 to v0.9.3,
 generation rose from 22 ms to 84 ms; v0.10.0 then cut it to 58 ms.  Build peak
-RSS rose from 346 MiB at v0.2.0 to 513 MiB at v0.8.5, settled near 500 MiB
+RSS rose from 345 MiB at v0.2.0 to 513 MiB at v0.8.5, settled near 500 MiB
 through v0.9.3, and reached 531 MiB at v0.10.0.  Generation peak RSS moved much
 less, staying between 43 MiB and 50 MiB.  For this series, compiler
 memory—not generation memory—accounts for the meaningful capacity change.  The
