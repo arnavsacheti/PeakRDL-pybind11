@@ -579,6 +579,9 @@ def _kind_for(node: Any) -> str:
 
     if isinstance(node, _ArrayView):
         return "Array"
+    explicit = getattr(node, "_node_kind", None)
+    if isinstance(explicit, str):
+        return explicit
     cls_name = type(node).__name__.lower()
     # Fields: bits/lsb take precedence over read/write because some
     # generated field types also expose a ``read()`` for typed readback.
