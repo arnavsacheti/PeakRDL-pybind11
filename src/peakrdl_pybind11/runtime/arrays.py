@@ -148,9 +148,9 @@ def _make_access_op(element: Any, value: int = 0) -> Any:
     except ImportError:  # pragma: no cover - defensive
         return None
 
-    address = getattr(element, "address", None) or getattr(element, "offset", None)
-    if address is None:
+    if getattr(element, "address", None) is None and getattr(element, "offset", None) is None:
         return None
+    address = _element_address(element)
     width = int(getattr(element, "width", None) or 4)
     value = int(value) & ((1 << (width * 8)) - 1)
 
