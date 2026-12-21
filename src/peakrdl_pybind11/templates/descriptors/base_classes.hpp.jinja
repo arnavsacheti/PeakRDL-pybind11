@@ -462,16 +462,6 @@ private:
     std::vector<AccessOp> ops_;
 };
 
-/**
- * Base class for registers
- *
- * The constructor takes ``base_offset`` (the parent's absolute offset) and
- * ``relative_offset`` (this register's offset relative to the parent). The
- * absolute offset is recomputed every time ``set_offset()`` is called, so
- * a parent can relocate the whole subtree by walking its children. Using
- * ``set_offset()`` preserves object identity -- pybind11 references handed
- * out via ``reference_internal`` remain valid.
- */
 struct RegisterAccess {
     bool readable;
     uint64_t writable_mask;
@@ -500,6 +490,16 @@ public:
     std::string node_path;
 };
 
+/**
+ * Base class for registers
+ *
+ * The constructor takes ``base_offset`` (the parent's absolute offset) and
+ * ``relative_offset`` (this register's offset relative to the parent). The
+ * absolute offset is recomputed every time ``set_offset()`` is called, so
+ * a parent can relocate the whole subtree by walking its children. Using
+ * ``set_offset()`` preserves object identity -- pybind11 references handed
+ * out via ``reference_internal`` remain valid.
+ */
 class RegisterBase {
 public:
     RegisterBase(const std::string& name, uint64_t base_offset, uint64_t relative_offset,
@@ -510,7 +510,13 @@ public:
 
     virtual ~RegisterBase() = default;
 
-    virtual const RegisterAccess& software_access() const = 0;
+    // Generated registers override this with their RDL policy. The default
+    // (fully software-accessible, no side effects) keeps RegisterBase
+    // instantiable for hand-written C++.
+    virtual const RegisterAccess& software_access() const {
+        static const RegisterAccess access = {true, ~uint64_t(0), ~uint64_t(0), 0, 0, false};
+        return access;
+    }
 
     void check_write() const {
         const auto& access = software_access();
