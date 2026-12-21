@@ -25,11 +25,15 @@ would over-constrain callers; the duck-typed surface is the contract.
 
 from __future__ import annotations
 
+import operator
 import sys
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
+
+from ._default_shims import _field_access_mode, _field_node_path
+from .errors import AccessError
 
 __all__ = [
     "ArrayView",
@@ -131,6 +135,47 @@ def _master_for(elements: Sequence[Any]) -> Any | None:
     return master
 
 
+def _check_access(elements: Sequence[Any], *, write: bool) -> None:
+    """Preflight permissions before a bulk master call can bypass the scalar gate."""
+    key = "software_writable" if write else "software_readable"
+    attribute = "is_writable" if write else "is_readable"
+    for element in elements:
+        metadata = getattr(type(element), "__peakrdl_meta__", {})
+        allowed = metadata.get(key)
+        if allowed is None:
+            allowed = getattr(element, attribute, True)
+        if not allowed:
+            readable = metadata.get("software_readable", getattr(element, "is_readable", True))
+            writable = metadata.get("software_writable", getattr(element, "is_writable", True))
+            raise AccessError(_field_node_path(element), _field_access_mode(readable, writable))
+
+
+def _check_modify(elements: Sequence[Any], args: tuple[Any, ...], fields: dict[str, Any]) -> None:
+    """Validate generated RMW layouts, including empty views, without touching the bus."""
+    _check_access(elements, write=True)
+    for element in elements:
+        metadata = getattr(type(element), "__peakrdl_meta__", {})
+        if "regwidth" not in metadata:
+            continue  # Hand-written descriptors retain their own validation.
+        if args:
+            if fields or len(args) != 2:
+                raise TypeError("modify() takes either (value, mask) or **fields")
+            mask = operator.index(args[1]) & ((1 << metadata["regwidth"]) - 1)
+        else:
+            if not fields:
+                raise TypeError("modify() takes either (value, mask) or **fields")
+            mask = 0
+            for name in fields:
+                spec = metadata["fields"].get(name)
+                if spec is None:
+                    raise AttributeError(f"Unknown field {name!r} on {_field_node_path(element)}")
+                if not metadata["writable"].get(name, False):
+                    raise AccessError(f"{_field_node_path(element)}.{name}", "r")
+                lsb, width = spec
+                mask |= ((1 << width) - 1) << lsb
+        element._check_modify(mask)
+
+
 def _make_access_op(element: Any, value: int = 0) -> Any:
     """Build an ``AccessOp`` for ``read_many`` / ``write_many`` if we can.
 
@@ -203,10 +248,11 @@ class _FieldProjection:
     def read(self) -> np.ndarray:
         """Read the field across every element, return ``ndarray``."""
         elements = list(self._view._iter_elements())
+        targets = [_resolve_attr_path(e, self._path) for e in (elements or self._view._elements)]
+        _check_access(targets, write=False)
         if not elements:
             return np.empty(0)
 
-        targets = [_resolve_attr_path(e, self._path) for e in elements]
         if hasattr(targets[0], "read"):
             values = [t.read() for t in targets]
         else:
@@ -220,20 +266,23 @@ class _FieldProjection:
         length matches the flat element count.
         """
         elements = list(self._view._iter_elements())
+        targets = [_resolve_attr_path(e, self._path) for e in (elements or self._view._elements)]
+        _check_access(targets, write=True)
         if not elements:
             return
 
         values = self._view._broadcast_values(value, len(elements))
-        for el, v in zip(elements, values, strict=True):
-            target = _resolve_attr_path(el, self._path)
+        for target, v in zip(targets, values, strict=True):
             target.write(v)
 
-    def modify(self, **fields: Any) -> None:
+    def modify(self, *args: Any, **fields: Any) -> None:
         """Issue ``N`` read-modify-writes -- one per element."""
         elements = list(self._view._iter_elements())
-        for el in elements:
-            target = _resolve_attr_path(el, self._path)
-            target.modify(**fields)
+        targets = [_resolve_attr_path(e, self._path) for e in (elements or self._view._elements)]
+        _check_modify(targets, args, fields)
+        if elements:
+            for target in targets:
+                target.modify(*args, **fields)
 
 
 # ---------------------------------------------------------------------------
@@ -583,6 +632,7 @@ class ArrayView:
         ``arr.foo.read()``).
         """
         elements = list(self._iter_elements())
+        _check_access(elements or self._elements, write=False)
         if not elements:
             return np.empty(0)
 
@@ -607,6 +657,7 @@ class ArrayView:
         method returns the same shape as :meth:`read`.
         """
         elements = list(self._iter_elements())
+        _check_access(elements or self._elements, write=False)
         if not elements:
             return np.empty(0)
         first = elements[0]
@@ -648,6 +699,10 @@ class ArrayView:
             return {k: (v.lsb, v.width) for k, v in fields_attr.items()}
         return {}
 
+    def write(self, value: Any) -> None:
+        """Write all selected registers, with the same permissions as scalar write."""
+        self[:] = value
+
     def __setitem__(self, key: Any, value: Any) -> None:
         target = self if key == slice(None) else self[key]
         if not isinstance(target, ArrayView):
@@ -655,6 +710,7 @@ class ArrayView:
             return
 
         elements = list(target._iter_elements())
+        _check_access(elements or target._elements, write=True)
         if not elements:
             return
         values = self._broadcast_values(value, len(elements))
@@ -671,15 +727,17 @@ class ArrayView:
 
     # ---- modify ---------------------------------------------------------
 
-    def modify(self, **fields: Any) -> None:
+    def modify(self, *args: Any, **fields: Any) -> None:
         """Issue ``N`` element-level RMWs (one per element).
 
         The sketch's note about a "burst-RMW" remains a backend
         capability negotiation; until masters expose it, we explicitly
         do ``N`` RMWs and document the cost.
         """
-        for el in self._iter_elements():
-            el.modify(**fields)
+        elements = list(self._iter_elements())
+        _check_modify(elements or self._elements, args, fields)
+        for el in elements:
+            el.modify(*args, **fields)
 
 
 # ---------------------------------------------------------------------------

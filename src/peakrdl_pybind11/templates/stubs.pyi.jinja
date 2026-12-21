@@ -525,6 +525,17 @@ class {{ level.cls }}(NodeBase):
 
     @property
     def stride(self) -> int: ...
+    {% if level.outer %}
+
+    def write(self, value: int | Sequence[int] | NDArray[Any]) -> None:
+        """Write every selected register; read-only layouts raise AccessError."""
+        ...
+
+    @overload
+    def modify(self, value: int, mask: int, /) -> None: ...
+    @overload
+    def modify(self, **fields: int) -> None: ...
+    {% endif %}
 
 {% endfor %}
 {% elif type.kind == "mem" %}

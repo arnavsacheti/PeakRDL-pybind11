@@ -7,7 +7,7 @@
 
 {# Container/memory/array bindings — the same partial as the
    single-file path, so both stay in lockstep. #}
-{% from "_node_bindings.jinja" import memory_word_helper, base_bindings, node_type_bindings %}
+{% from "_node_bindings.jinja" import memory_word_helper, base_bindings, node_type_bindings, register_policy_errors %}
 #include <pybind11/pybind11.h>
 #include <pybind11/functional.h>
 #include <pybind11/stl.h>
@@ -72,6 +72,8 @@ void bind_registers_chunk_{{ i }}(py::module& m);
 
 PYBIND11_MODULE(_{{ soc_name }}_native, m) {
     m.doc() = "{{ soc_name }} register map generated from SystemRDL";
+
+{{ register_policy_errors() }}
 
     // AccessOp: a single (address, value, width) tuple used by the batch
     // read_many / write_many APIs.
@@ -197,6 +199,7 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
         .def("read", &RegisterBase::read, "Read register value")
         .def("write", &RegisterBase::write, "Write register value")
         .def("modify", &RegisterBase::modify, "Read-modify-write operation")
+        .def("_check_modify", &RegisterBase::check_modify, "Validate RMW without bus access")
         .def("write_fields", &RegisterBase::write_fields,
              py::arg("mask"), py::arg("value"),
              "Combined multi-field RMW: single read+write on the master")

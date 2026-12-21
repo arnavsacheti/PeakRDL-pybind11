@@ -23,7 +23,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, cast
 
-from .errors import NotSupportedError, SideEffectError
+from ._default_shims import _field_access_mode, _field_node_path
+from .errors import AccessError, NotSupportedError, SideEffectError
 
 try:  # pragma: no cover - prefer the real Unit 1 registry when present
     from ._registry import register_field_enhancement, register_register_enhancement  # type: ignore[no-redef]
@@ -182,6 +183,10 @@ def peek(target: Any) -> int | bool:
     read; otherwise ``NotSupportedError`` is raised -- the API does not pretend
     a peek exists when the bus literally cannot perform one.
     """
+    metadata = getattr(type(target), "__peakrdl_meta__", {})
+    if not metadata.get("software_readable", getattr(target, "is_readable", True)):
+        writable = metadata.get("software_writable", getattr(target, "is_writable", True))
+        raise AccessError(_field_node_path(target), _field_access_mode(False, writable))
     on_read = _on_read(target)
     can_peek = _master_can_peek(target)
     if on_read in _DESTRUCTIVE_READ_EFFECTS and not can_peek:

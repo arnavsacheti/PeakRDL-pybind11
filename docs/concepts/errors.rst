@@ -61,6 +61,26 @@ code already catches those for the same reasons (out-of-range argument,
 unknown attribute), and consistency with built-in semantics beats inventing
 new types.
 
+Software-access checks
+----------------------
+
+Both backends enforce the SystemRDL ``sw`` permission before any bus access,
+including ``raw=True`` calls, array reads/writes, slice assignment and field
+projections. Hardware permissions do not grant software permission.
+
+Whole-register access is the union of its fields: a read needs at least one
+software-readable field, and a write needs at least one software-writable
+field. A mixed read/write and read-only register therefore permits whole-word
+writes; ``modify(...)`` and ``write_fields(...)`` instead require every named
+field (or every bit in a positional mask) to be software-writable. A register
+with no fields granting the requested permission refuses that operation.
+
+Read-modify-write also refuses to preserve an untouched ordinary write-only
+field, since a read cannot recover its value. Supply all such fields in one
+update or use an explicit whole-register ``write(value)``. When nothing needs
+to be carried over, no read is issued. These rules also apply to array
+``modify(...)`` and projected field writes.
+
 Where to import from
 --------------------
 

@@ -96,11 +96,11 @@ Software Access (``sw``)
    * - ``sw = r`` (read-only)
      - ``field.read()``; ``field.write(v)`` raises ``AccessError``
      - implemented
-     - Writes to read-only fields raise :class:`AccessError` via ``runtime/_default_shims.py`` (the ``_enhanced_field_write`` gate fires before the bus is touched).
+     - Both backends reject writes to read-only fields and registers with ``AccessError`` before bus access, including raw writes, array assignment and named-field updates. Whole-word writes remain legal when at least one field is software-writable. See :doc:`concepts/errors`.
    * - ``sw = w`` (write-only)
      - ``field.write(v)``; ``field.read()`` raises ``AccessError``
      - implemented
-     - Reads from write-only fields raise :class:`AccessError` via ``runtime/_default_shims.py`` (the ``_enhanced_field_read`` gate blocks the raw fast path too).
+     - Both backends reject reads from write-only fields and registers with ``AccessError``, including raw and array reads. RMW refuses to preserve untouched ordinary write-only fields; full-field updates can write without reading first. See :doc:`concepts/errors`.
    * - ``sw = na`` (no software access)
      - hidden from autocomplete, raises on access
      - implemented

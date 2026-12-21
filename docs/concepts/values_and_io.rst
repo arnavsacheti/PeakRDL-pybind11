@@ -21,8 +21,8 @@ The design principles that drive the rules on this page:
 The four primitive ops
 ----------------------
 
-Every register exposes the same four methods. The bus cost is fixed and
-documented:
+Every register exposes the same four methods. The bus costs below assume
+software access is permitted:
 
 .. list-table::
    :header-rows: 1
@@ -41,7 +41,7 @@ documented:
    * - ``reg.modify(**fields)``
      - Read-modify-write: read the register, splice in the named fields, write
        it back.
-     - 1 read + 1 write
+     - At most 1 read + 1 write
    * - ``reg.poke(value)``
      - Same as ``write(value)`` but explicit; reads as "I know what I'm
        doing" at call sites.
@@ -56,8 +56,8 @@ Field reads and writes
 
 Field operations sit on top of the same four primitives. ``field.read()``
 issues one bus read and slices out the field's bits. ``field.write(v)`` is a
-**single-field RMW** — it cannot be a single bus write on a multi-field
-register, because that would clobber the other fields.
+**single-field RMW**. It reads first only when readable bits need to be
+preserved; a full-width write-only field needs just one bus write.
 
 .. code-block:: python
 
@@ -172,8 +172,11 @@ describes existing hardware (vendor IP, IP-XACT imports) whose reserved bits
 must be preserved on write. Use ``reg.write(value)`` for a single raw write
 that zeroes every bit you did not supply.
 
-The data backend skips the read when nothing would be carried over, and never
-issues an implicit read that is unsafe: see :doc:`backends`.
+Both backends skip the read when nothing would be carried over, and refuse
+unsafe implicit reads. In particular, untouched ordinary write-only fields
+cannot be preserved: name them in the same update or use ``reg.write(value)``.
+Read-side-effect hazards and fields without a neutral write value raise
+``SideEffectError`` before I/O. See :doc:`errors` and :doc:`backends`.
 
 .. _rmw-context:
 
@@ -213,6 +216,10 @@ but a pending W1C flag you did not touch is written back as 1 and cleared:
        r.mode.write(2)          # writes 0x8000_0105 on exit: done is cleared
 
 ``with reg:`` is native only; the data backend has no register context.
+Entering it requires both register read and write permission. The explicit
+``with reg.write_only():`` form requires write permission and seeds the staged
+value with zero instead of reading. Neither context permits writes to
+read-only fields or reads from write-only fields.
 
 For the common single-RMW case, prefer ``reg.modify(**fields)``: the kwargs
 form is shorter, checks field names at runtime, and reads as a single transaction

@@ -77,8 +77,9 @@ the buffer protocol are first-class.
    # Read one field across the array
    enables = soc.dma.channel[:].config.enable.read()   # ndarray[bool], shape (8,)
 
-   # Write same value to all
+   # Write same value to all (equivalent forms)
    soc.lut.entry[:] = 0
+   soc.lut.entry.write(0)
 
    # Write per-element
    soc.lut.entry[:] = np.arange(64)
@@ -93,6 +94,12 @@ The ``.modify(**fields)`` form on an ``ArrayView`` runs one RMW per element
 by default and collapses to a single burst-RMW when the master advertises
 that capability — see :doc:`/bus_layer` for details on burst negotiation
 and the ``soc.batch()`` context that lets you queue many such operations.
+
+Software permissions are identical to scalar access: a read-only register
+array rejects ``write(...)``, slice assignment and ``modify(...)``; a
+write-only array rejects ``read()``. Projected fields retain their own
+permissions, and refusals raise ``AccessError`` before any bus access,
+including on empty selections. See :doc:`errors`.
 
 Field arrays
 ------------
