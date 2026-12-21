@@ -25,7 +25,6 @@ would over-constrain callers; the duck-typed surface is the contract.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
@@ -131,6 +130,12 @@ def _master_for(elements: Sequence[Any]) -> Any | None:
     return master
 
 
+def _element_address(element: Any) -> int:
+    """Return a descriptor's byte address without treating address zero as missing."""
+    address = getattr(element, "address", None)
+    return int(address if address is not None else getattr(element, "offset", 0))
+
+
 def _make_access_op(element: Any, value: int = 0) -> Any:
     """Build an ``AccessOp`` for ``read_many`` / ``write_many`` if we can.
 
@@ -146,9 +151,10 @@ def _make_access_op(element: Any, value: int = 0) -> Any:
     address = getattr(element, "address", None) or getattr(element, "offset", None)
     if address is None:
         return None
-    width = getattr(element, "width", None) or 4
+    width = int(getattr(element, "width", None) or 4)
+    value = int(value) & ((1 << (width * 8)) - 1)
 
-    return AccessOp(address=int(address), value=int(value), width=int(width))
+    return AccessOp(address=int(address), value=value, width=width)
 
 
 def _values_to_ndarray(values: Sequence[Any], shape: tuple[int, ...]) -> np.ndarray:
@@ -193,7 +199,7 @@ class _FieldProjection:
     def __getattr__(self, name: str) -> _FieldProjection:
         if name.startswith("_"):
             raise AttributeError(name)
-        return _FieldProjection(self._view, (*self._path, name))
+        return self._view._project((*self._path, name))
 
     def __repr__(self) -> str:
         return f"<FieldProjection {'.'.join(self._path)} over shape {self._view.shape}>"
@@ -257,6 +263,7 @@ class ArrayView:
     """
 
     __slots__ = (
+        "_address",
         "_elements",
         "_entry_type_name",
         "_indices",
@@ -271,6 +278,7 @@ class ArrayView:
         shape: tuple[int, ...] | None = None,
         *,
         _indices: Sequence[int] | None = None,
+        _address: int | None = None,
         path: str = "",
         strides: Sequence[int] | None = None,
         entry_type_name: str = "",
@@ -300,7 +308,22 @@ class ArrayView:
         else:
             self._indices = list(_indices)
         self._path: str = path
-        self._strides: tuple[int, ...] = tuple(int(s) for s in strides) if strides is not None else ()
+        if strides:
+            self._strides = tuple(int(s) for s in strides)
+        else:
+            inner_stride = (
+                _element_address(elements_list[1]) - _element_address(elements_list[0])
+                if len(elements_list) >= 2
+                else 0
+            )
+            self._strides = tuple(inner_stride * s for s in _row_major_strides(shape))
+        self._address = (
+            int(_address)
+            if _address is not None
+            else _element_address(elements_list[self._indices[0]])
+            if self._indices
+            else 0
+        )
         self._entry_type_name: str = entry_type_name
 
     # ---- basic dunder/property surface ----------------------------------
@@ -335,61 +358,24 @@ class ArrayView:
         # caller never passed a path we fall back to the empty string
         # so consumers can still rely on the field existing.
         name = self._path.rsplit(".", 1)[-1] if self._path else ""
-        # Per-axis byte strides: explicit when the wiring layer provided
-        # them; else best-effort derive from element offsets (matches the
-        # legacy ``stride`` property for 1-D arrays).
-        strides_tuple: tuple[int, ...]
-        if self._strides:
-            strides_tuple = self._strides
-        else:
-            legacy_stride = int(self.stride)
-            strides_tuple = (legacy_stride,) if legacy_stride else ()
-
-        # Address: use the first element's offset/address when reachable.
-        address = 0
-        if self._elements and self._indices:
-            first = self._elements[self._indices[0]]
-            cand = getattr(first, "address", None) or getattr(first, "offset", None)
-            if isinstance(cand, int):
-                address = int(cand)
-
         return _ArrayInfo(
             name=name,
             path=self._path,
-            address=address,
-            shape=tuple(self._shape),
-            strides=strides_tuple,
+            address=self._address,
+            shape=self._shape,
+            strides=self._strides,
             entry_type_name=self._entry_type_name,
             kind="array",
         )
 
     @property
     def stride(self) -> int:
-        """Byte stride between consecutive entries.
+        """Byte stride along the last surviving axis, including its slice step.
 
-        Derived from the first two elements' ``offset`` properties when
-        available (the standard shape for generated register / regfile
-        descriptors). Returns 0 for a length-0 or length-1 view, since
-        the stride is meaningless without two elements to compare.
-
-        Defined as a real property so generated array attributes
-        (``soc.lut.stride``) don't fall through to :meth:`__getattr__`
-        and surface a :class:`_FieldProjection` for a field named
-        ``"stride"``.
+        Singleton and empty slices retain their selected stride, just like
+        the data backend's ``NodeArray``; no unrelated elements are compared.
         """
-
-        if len(self._elements) < 2:
-            return 0
-        first = self._elements[self._indices[0]] if self._indices else self._elements[0]
-        if len(self._indices) >= 2:
-            second = self._elements[self._indices[1]]
-        else:
-            second = self._elements[1]
-        a = getattr(first, "offset", None)
-        b = getattr(second, "offset", None)
-        if a is None or b is None:
-            return 0
-        return int(b) - int(a)
+        return self._strides[-1] if self._strides else 0
 
     def __len__(self) -> int:
         return self._shape[0] if self._shape else 0
@@ -448,35 +434,22 @@ class ArrayView:
             return self._getitem_int(int(key))
         raise TypeError(f"array indices must be int, slice, or tuple; got {type(key).__name__}")
 
-    def _subview(self, shape: tuple[int, ...], indices: Sequence[int]) -> ArrayView:
-        """Build a sub-view that inherits this view's array-level metadata.
-
-        Slicing along a leading axis preserves the path / entry-type /
-        strides of the parent view because those describe the underlying
-        RDL array node, not a particular axis. Sub-views over an inner
-        axis (after a chained integer index) drop the outermost stride
-        but keep the path -- the path always points at the canonical
-        array node, never an indexed entry.
-        """
-        # When the sub-view drops outer dimensions (chained integer
-        # indexing), the surviving strides are the tail of the parent's
-        # strides list. Bare slicing along the outer axis preserves the
-        # full strides list.
-        new_strides: tuple[int, ...]
-        if self._strides:
-            drop = len(self._shape) - len(shape)
-            if 0 <= drop <= len(self._strides):
-                new_strides = self._strides[drop:]
-            else:
-                new_strides = ()
-        else:
-            new_strides = ()
+    def _subview(
+        self,
+        shape: tuple[int, ...],
+        indices: Sequence[int],
+        *,
+        address: int,
+        strides: tuple[int, ...],
+    ) -> ArrayView:
+        """Keep declaration identity, but carry the selection's byte geometry."""
         return type(self)(
             self._elements,
             shape,
             _indices=indices,
+            _address=address,
             path=self._path,
-            strides=new_strides,
+            strides=strides,
             entry_type_name=self._entry_type_name,
         )
 
@@ -493,7 +466,12 @@ class ArrayView:
             stride *= dim
         start = normalized * stride
         sub_indices = self._indices[start : start + stride]
-        return self._subview(sub_shape, sub_indices)
+        return self._subview(
+            sub_shape,
+            sub_indices,
+            address=self._address + normalized * self._strides[0],
+            strides=self._strides[1:],
+        )
 
     def _getitem_slice(self, sl: slice) -> ArrayView:
         if not self._shape:
@@ -509,7 +487,12 @@ class ArrayView:
             base = r * stride
             new_indices.extend(self._indices[base : base + stride])
         new_shape = (len(rows), *sub_shape_tail)
-        return self._subview(new_shape, new_indices)
+        return self._subview(
+            new_shape,
+            new_indices,
+            address=self._address + start * self._strides[0],
+            strides=(self._strides[0] * step, *self._strides[1:]),
+        )
 
     def _getitem_tuple(self, key: tuple[Any, ...]) -> Any:
         # NumPy-like int/slice tuple indexing. Ellipsis and newaxis are
@@ -518,17 +501,23 @@ class ArrayView:
             raise IndexError(f"too many indices for array: {len(key)} for shape {self._shape}")
         full_key: list[Any] = list(key) + [slice(None)] * (len(self._shape) - len(key))
 
-        per_axis: list[list[int]] = []
+        per_axis: list[Sequence[int]] = []
         result_shape: list[int] = []
+        byte_strides: list[int] = []
+        address = self._address
         for axis, item in enumerate(full_key):
             dim = self._shape[axis]
             if isinstance(item, (int, np.integer)):
-                per_axis.append([_normalize_int_index(int(item), dim, axis)])
+                index = _normalize_int_index(int(item), dim, axis)
+                per_axis.append((index,))
+                address += index * self._strides[axis]
             elif isinstance(item, slice):
                 start, stop, step = item.indices(dim)
-                coords = list(range(start, stop, step))
+                coords = range(start, stop, step)
                 per_axis.append(coords)
                 result_shape.append(len(coords))
+                byte_strides.append(self._strides[axis] * step)
+                address += start * self._strides[axis]
             else:
                 raise TypeError(f"tuple element {axis} must be int or slice, got {type(item).__name__}")
 
@@ -542,7 +531,7 @@ class ArrayView:
             return self._elements[self._indices[flat_index_set[0]]]
 
         new_indices = [self._indices[i] for i in flat_index_set]
-        return self._subview(tuple(result_shape), new_indices)
+        return self._subview(tuple(result_shape), new_indices, address=address, strides=tuple(byte_strides))
 
     # ---- attribute lookup: field projection -----------------------------
 
@@ -569,7 +558,25 @@ class ArrayView:
                 "``view[:] = value`` for bulk write or call the method on a "
                 "specific entry like ``view[i].{name}(...)``.)".format(name=name)
             )
-        return _FieldProjection(self, (name,))
+        return self._project((name,))
+
+    def _project(self, path: tuple[str, ...]) -> _FieldProjection:
+        """Validate a member path without reading any bus values.
+
+        Retaining the declaration's elements lets empty slices validate too.
+        Generated classes declare their children explicitly; duck-typed
+        descriptors without that metadata use ordinary attribute lookup.
+        """
+        if not self._elements:
+            raise AttributeError(path[-1])
+        parent = _resolve_attr_path(self._elements[0], path[:-1])
+        children = getattr(type(parent), "__peakrdl_children__", None)
+        if children is not None:
+            if path[-1] not in children:
+                raise AttributeError(f"{type(parent).__name__!r} has no member {path[-1]!r}")
+        else:
+            getattr(parent, path[-1])
+        return _FieldProjection(self, path)
 
     # ---- bulk read / write ---------------------------------------------
 
@@ -606,10 +613,9 @@ class ArrayView:
         (``runtime.py.jinja``). When that metadata is unavailable the
         method returns the same shape as :meth:`read`.
         """
-        elements = list(self._iter_elements())
-        if not elements:
-            return np.empty(0)
-        first = elements[0]
+        if not self._elements:
+            return self.read()
+        first = self._elements[self._indices[0]] if self._indices else self._elements[0]
 
         field_spec = self._discover_field_spec(first)
         if not field_spec:
@@ -622,7 +628,7 @@ class ArrayView:
 
         result = np.empty(self._shape, dtype=dtype)
         flat = result.reshape(-1)
-        for i, el in enumerate(elements):
+        for i, el in enumerate(self._iter_elements()):
             value = el.read() if hasattr(el, "read") else el
             iv = int(value)
             row = tuple((iv >> lsb) & ((1 << width) - 1) for lsb, width in field_spec.values())
@@ -632,17 +638,15 @@ class ArrayView:
     def _discover_field_spec(self, element: Any) -> dict[str, tuple[int, int]]:
         """Best-effort lookup of ``{name: (lsb, width)}`` for each field.
 
-        The generated runtime template registers a module-level
-        ``_REGISTER_FIELDS`` map keyed by class. We try that first; if
-        the element exposes a ``_fields`` mapping (a ``RegisterInt``
-        returned by ``read``), we synthesize the spec from that.
+        ``_REGISTER_FIELDS`` belongs to the generated Python runtime, not
+        the native extension named by ``type(element).__module__``.
+        Its enhancement hook already attaches the matching class-keyed
+        spec to ``__peakrdl_meta__``. Use that same metadata as scalar
+        reads rather than looking in the wrong module.
         """
-        cls = type(element)
-        module_name = getattr(cls, "__module__", None)
-        mod = sys.modules.get(module_name) if module_name else None
-        spec_map = getattr(mod, "_REGISTER_FIELDS", None) if mod else None
-        if spec_map and cls in spec_map:
-            return dict(spec_map[cls])
+        metadata = getattr(type(element), "__peakrdl_meta__", {})
+        if "fields" in metadata:
+            return metadata["fields"]
         fields_attr = getattr(element, "_fields", None)
         if isinstance(fields_attr, dict) and fields_attr:
             return {k: (v.lsb, v.width) for k, v in fields_attr.items()}

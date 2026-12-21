@@ -122,20 +122,24 @@ def _enhanced_register_write(
 ) -> Callable[..., None]:
     """Wrap the C++ register write with the FieldValue/raw kwarg dispatch.
 
-    ``reg.write(int)``                       → C++ write (plain value)
+    ``reg.write(int)``                       → C++ write (width-masked value)
     ``reg.write(FieldValue)``                → C++ modify (shifted + masked)
     ``reg.write(int, raw=True)``             → C++ write, no FieldValue check
+
+    Integer words are masked before crossing the unsigned C++ boundary,
+    including negative and arbitrarily wide Python integers, like the
+    data backend's ``Register.write``. ``raw`` only bypasses typed dispatch.
     """
 
     def write(self: Any, value: Any, *, raw: bool = False) -> None:
         if raw:
-            original_write(self, int(value))
+            original_write(self, int(value) & ((1 << (self.width * 8)) - 1))
             return
         if isinstance(value, FieldValue):
             shifted = (int(value) << value.lsb) & value.mask
             original_modify(self, shifted, value.mask)
         else:
-            original_write(self, int(value))
+            original_write(self, int(value) & ((1 << (self.width * 8)) - 1))
 
     setattr(write, _ENHANCED, True)
     return write

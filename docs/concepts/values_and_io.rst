@@ -35,8 +35,9 @@ documented:
      - Read the register; return a ``RegisterValue``.
      - 1 read
    * - ``reg.write(value)``
-     - Raw write, no read first. Bits not represented in ``value`` are written
-       as zero.
+     - Raw write, no read first. Integer values are masked to the register
+       width (also with ``raw=True``); bits not represented in ``value`` are
+       written as zero.
      - 1 write
    * - ``reg.modify(**fields)``
      - Read-modify-write: read the register, splice in the named fields, write
