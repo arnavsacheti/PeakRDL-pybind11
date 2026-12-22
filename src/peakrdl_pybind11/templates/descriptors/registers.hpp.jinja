@@ -5,6 +5,17 @@ public:
     {{ reg | pybind_name }}_t(const std::string& name, uint64_t base_offset,
                             uint64_t relative_offset, size_t metadata_index)
         : RegisterBase(name, base_offset, relative_offset, {{ reg.size }}, metadata_index) {}
+    {% set readable, writable, normal, write_only, unneutral, on_read = reg | software_access %}
+
+    const RegisterAccess& software_access() const override {
+        static const RegisterAccess access = {
+            {{ 'true' if readable else 'false' }},
+            {{ "0x%XULL" | format(writable) }}, {{ "0x%XULL" | format(normal) }},
+            {{ "0x%XULL" | format(write_only) }}, {{ "0x%XULL" | format(unneutral) }},
+            {{ 'true' if on_read else 'false' }}
+        };
+        return access;
+    }
     {% set rmw_side_effect, rmw_neutral_ones = reg | rmw_masks %}
     {% if rmw_side_effect %}
 
@@ -22,8 +33,8 @@ public:
         {{ field.inst_name | safe_id }}_field({{ reg | pybind_name }}_t* parent)
             : FieldBase("{{ field.inst_name | safe_id }}", parent,
                        {{ field.low }}, {{ field.width }},
-                       {{ 'true' if field.is_hw_readable or field.is_sw_readable else 'false' }},
-                       {{ 'true' if field.is_hw_writable or field.is_sw_writable else 'false' }}) {}
+                       {{ 'true' if field.is_sw_readable else 'false' }},
+                       {{ 'true' if field.is_sw_writable else 'false' }}) {}
     };
 
     {{ field.inst_name | safe_id }}_field {{ field.inst_name | safe_id }}{this};

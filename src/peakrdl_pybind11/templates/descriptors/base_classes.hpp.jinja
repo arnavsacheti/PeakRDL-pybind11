@@ -462,6 +462,34 @@ private:
     std::vector<AccessOp> ops_;
 };
 
+struct RegisterAccess {
+    bool readable;
+    uint64_t writable_mask;
+    uint64_t normal_mask;
+    uint64_t write_only_mask;
+    uint64_t unneutral_mask;
+    bool on_read;
+};
+
+// Translated to the existing Python error taxonomy by each generated module.
+// Accepted accesses never construct Python objects or inspect field instances.
+class RegisterAccessError : public std::runtime_error {
+public:
+    RegisterAccessError(const std::string& path, const std::string& mode,
+                        const std::string& message = "")
+        : std::runtime_error(message.empty() ? path + " is sw=" + mode : message),
+          node_path(path), access_mode(mode) {}
+    std::string node_path;
+    std::string access_mode;
+};
+
+class RegisterSideEffectError : public std::runtime_error {
+public:
+    RegisterSideEffectError(const std::string& path, const std::string& message)
+        : std::runtime_error(message), node_path(path) {}
+    std::string node_path;
+};
+
 /**
  * Base class for registers
  *
@@ -481,6 +509,21 @@ public:
           master_(nullptr), in_context_(false), cached_value_(0) {}
 
     virtual ~RegisterBase() = default;
+
+    // Generated registers override this with their RDL policy. The default
+    // (fully software-accessible, no side effects) keeps RegisterBase
+    // instantiable for hand-written C++.
+    virtual const RegisterAccess& software_access() const {
+        static const RegisterAccess access = {true, ~uint64_t(0), ~uint64_t(0), 0, 0, false};
+        return access;
+    }
+
+    void check_write() const {
+        const auto& access = software_access();
+        if (!access.writable_mask) {
+            throw RegisterAccessError(name_, access.readable ? "r" : "na");
+        }
+    }
 
     const std::string& name() const { return name_; }
     uint64_t offset() const { return offset_; }
@@ -503,6 +546,10 @@ public:
      * Read the full register value
      */
     uint64_t read() {
+        const auto& access = software_access();
+        if (!access.readable) {
+            throw RegisterAccessError(name_, access.writable_mask ? "w" : "na");
+        }
         if (!master_) {
             throw std::runtime_error("No master attached to register: " + name_);
         }
@@ -517,6 +564,7 @@ public:
      * Write the full register value
      */
     void write(uint64_t value) {
+        check_write();
         if (!master_) {
             throw std::runtime_error("No master attached to register: " + name_);
         }
@@ -550,19 +598,53 @@ public:
      * flag). Every other bit is written back as read. This is the rule the
      * data backend applies too; see ``peakrdl_pybind11/_rmw.py``.
      */
-    void modify(uint64_t value, uint64_t mask) {
-        uint64_t current = read();
-        uint64_t new_value;
-        if (in_context_) {
-            // Staged update: the cache is the value written on exit, so side
-            // effect bits staged earlier in the context must survive.
-            new_value = (current & ~mask) | (value & mask);
-        } else {
-            new_value = (current & ~(mask | rmw_side_effect_mask()))
-                      | (rmw_neutral_ones() & ~mask)
-                      | (value & mask);
+    bool check_modify(uint64_t mask) const {
+        check_write();
+        const auto& access = software_access();
+        const uint64_t word_mask = width_ >= 8 ? ~uint64_t(0) : (uint64_t(1) << (width_ * 8)) - 1;
+        mask &= word_mask;
+        if (mask & ~access.writable_mask) {
+            throw RegisterAccessError(name_, "r", "modify() mask includes non-writable bits");
         }
-        write(new_value);
+        if (in_context_) {
+            return false;
+        }
+        if (access.unneutral_mask & ~mask) {
+            throw RegisterSideEffectError(
+                name_, "Untouched write-side-effect fields have no neutral write value");
+        }
+        const uint64_t preserve = access.normal_mask & ~mask;
+        if (preserve & access.write_only_mask) {
+            throw RegisterAccessError(name_, "w", "Cannot preserve untouched write-only fields; use write()");
+        }
+        const uint64_t side_effect = rmw_side_effect_mask();
+        bool read_first = access.readable && (word_mask & ~(mask | side_effect));
+        if (read_first && access.on_read) {
+            if (preserve) {
+                throw RegisterSideEffectError(
+                    name_, "Implicit read-modify-write would trigger a read side effect");
+            }
+            read_first = false;
+        }
+        return read_first;
+    }
+
+    void modify(uint64_t value, uint64_t mask) {
+        const bool read_first = check_modify(mask);
+        const uint64_t word_mask = width_ >= 8 ? ~uint64_t(0) : (uint64_t(1) << (width_ * 8)) - 1;
+        mask &= word_mask;
+        if (in_context_) {
+            // The explicitly staged cache, including earlier side-effect or
+            // write-only writes, is the value flushed on context exit.
+            write((cached_value_ & ~mask) | (value & mask));
+            return;
+        }
+        const uint64_t side_effect = rmw_side_effect_mask();
+        const uint64_t current = read_first ? read() : 0;
+        const uint64_t new_value = (current & ~(mask | side_effect))
+                                 | (rmw_neutral_ones() & ~mask)
+                                 | (value & mask);
+        write(new_value & word_mask);
     }
 
     /**
@@ -579,6 +661,11 @@ public:
      * Enter context manager - read current value and cache it
      */
     RegisterBase* __enter__() {
+        check_write();
+        const auto& access = software_access();
+        if (!access.readable) {
+            throw RegisterAccessError(name_, "w");
+        }
         if (in_context_) {
             throw std::runtime_error("Register " + name_ + " is already in a context");
         }
@@ -606,6 +693,7 @@ public:
      * etc.).
      */
     RegisterBase* enter_write_only() {
+        check_write();
         if (in_context_) {
             throw std::runtime_error("Register " + name_ + " is already in a context");
         }
@@ -719,7 +807,7 @@ public:
      */
     uint64_t read() {
         if (!is_readable()) {
-            throw std::runtime_error("Field " + name_ + " is not readable");
+            throw RegisterAccessError(parent_register_->name() + "." + name_, writable_ ? "w" : "na");
         }
         uint64_t reg_val = parent_register_->read();
         return (reg_val & mask()) >> lsb_;
@@ -730,7 +818,7 @@ public:
      */
     void write(uint64_t value) {
         if (!is_writable()) {
-            throw std::runtime_error("Field " + name_ + " is not writable");
+            throw RegisterAccessError(parent_register_->name() + "." + name_, readable_ ? "r" : "na");
         }
         uint64_t field_val = (value << lsb_) & mask();
         parent_register_->modify(field_val, mask());

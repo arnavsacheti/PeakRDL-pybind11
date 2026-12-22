@@ -36,6 +36,7 @@ from typing import Any
 import pytest
 
 from peakrdl_pybind11 import Pybind11Exporter
+from peakrdl_pybind11.runtime.errors import SideEffectError
 from tests._generated_build import build_generated_module
 
 pytestmark = pytest.mark.integration
@@ -291,8 +292,12 @@ class TestArrayWithSimMasterSideEffects:
         for i in range(4):
             sim.memory[base + i * stride] = 0x2  # w1c_bit=1
 
-        # Write 1 to entry 2's w1c_bit -- clears it.
-        soc.lut[2].w1c_bit.write(1)
+        # A lone field write would have to preserve rclr_bit through a
+        # clearing read; like the data backend, that is refused up front.
+        with pytest.raises(SideEffectError):
+            soc.lut[2].w1c_bit.write(1)
+        # Write every field of entry 2 (no read needed): woclr clears it.
+        soc.lut[2].modify(rclr_bit=0, w1c_bit=1, pulse_bit=0)
         assert sim.memory[base + 2 * stride] & 0x2 == 0
         # Neighbouring entries unchanged.
         for i in (0, 1, 3):
@@ -307,7 +312,7 @@ class TestArrayWithSimMasterSideEffects:
         for i in range(4):
             sim.memory[base + i * stride] = 0
 
-        soc.lut[3].pulse_bit.write(1)
+        soc.lut[3].modify(rclr_bit=0, w1c_bit=0, pulse_bit=1)
         # Bit 2 (singlepulse) immediately self-clears on entry 3.
         assert sim.memory[base + 3 * stride] & 0x4 == 0
         # And every other entry's bit 2 is still 0 (untouched).

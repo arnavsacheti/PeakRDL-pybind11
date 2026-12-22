@@ -107,8 +107,10 @@ def test_shared_methods_are_emitted_and_bound_once(
     binding_files = sorted(output.glob(f"{soc_name}_bindings*.cpp"))
     bindings = "\n".join(path.read_text() for path in binding_files)
 
-    assert descriptor.count('throw std::runtime_error("Field " + name_ + " is not readable")') == 1
-    assert descriptor.count('throw std::runtime_error("Field " + name_ + " is not writable")') == 1
+    # Field access gates live once in FieldBase, not per generated field class.
+    field_gate = 'throw RegisterAccessError(parent_register_->name() + "." + name_, '
+    assert descriptor.count(field_gate + "writable_") == 1
+    assert descriptor.count(field_gate + "readable_") == 1
     assert descriptor.count("void write_fields(uint64_t mask, uint64_t value)") == 1
     assert "parent_(parent)" not in descriptor
 

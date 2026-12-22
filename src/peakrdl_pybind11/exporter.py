@@ -30,7 +30,7 @@ from ._node_model import (
     _empty_nodes,
     _sanitize_identifier,
 )
-from ._rmw import side_effect_masks
+from ._rmw import NO_NEUTRAL, side_effect_masks
 from .output_config import OutputConfig, OutputProfile
 
 # UDPs that the exporter understands. CLI users pass the shipped
@@ -88,6 +88,7 @@ class Pybind11Exporter:
         self._field_encodes_by_path: dict[str, list[tuple[str, int]]] = {}
         self.env.filters["field_encode_members"] = self._field_encode_members_for_node
         self.env.filters["rmw_masks"] = self._rmw_masks_for_node
+        self.env.filters["software_access"] = self._software_access_for_node
         self.soc_name: str | None = None
         self.soc_version: str = "0.1.0"
         self.top_node: AddrmapNode | None = None
@@ -1043,6 +1044,28 @@ class Pybind11Exporter:
             if field.is_sw_writable
         )
         return side_effect & 0xFFFF_FFFF_FFFF_FFFF, neutral_ones & 0xFFFF_FFFF_FFFF_FFFF
+
+    @staticmethod
+    def _software_access_for_node(reg: RegNode) -> tuple[bool, int, int, int, int, bool]:
+        """Constant software-access/RMW policy for one generated register class."""
+        readable = on_read = False
+        writable = normal = write_only = unneutral = 0
+        for field in reg.fields():
+            readable |= field.is_sw_readable
+            on_read |= field.get_property("onread") is not None
+            if not field.is_sw_writable:
+                continue
+            mask = ((1 << field.width) - 1) << field.low
+            writable |= mask
+            effect = field.get_property("onwrite")
+            if effect is None:
+                normal |= mask
+                if not field.is_sw_readable:
+                    write_only |= mask
+            elif effect.name in NO_NEUTRAL:
+                unneutral |= mask
+        limit = (1 << 64) - 1
+        return readable, writable & limit, normal & limit, write_only & limit, unneutral & limit, on_read
 
     @staticmethod
     def _get_string_property(node: Node, name: str) -> str | None:

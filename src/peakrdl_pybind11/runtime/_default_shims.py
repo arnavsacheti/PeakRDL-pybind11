@@ -238,14 +238,20 @@ def _make_write_fields(
     :class:`AccessError` for consistency with the per-field
     ``field.write()`` access gate.
 
-    ``readable_spec`` is accepted (and unused on this path) so callers can
-    pass through the full readable/writable metadata pair without
-    surprises; per-field read gating happens in :func:`_enhanced_field_read`.
+    Register permissions are the union of the field permissions. Resolve them
+    once while attaching the class, before validating any particular call.
     """
 
-    _ = readable_spec  # unused on the write path; kept in the signature for symmetry.
+    can_write = any(writable_spec.values())
+    can_read = any(
+        readable_spec.get(name, True) if readable_spec is not None else True for name in fields_spec
+    )
 
     def write_fields(self: Any, **kwargs: Any) -> None:
+        if not can_write:
+            raise AccessError(_field_node_path(self), _field_access_mode(can_read, False))
+        if not kwargs:
+            raise TypeError("modify() takes either (value, mask) or **fields")
         combined_mask = 0
         combined_value = 0
         for name, raw_value in kwargs.items():
@@ -356,13 +362,16 @@ def _default_register_shim(cls: type, metadata: dict) -> None:
         # (legacy) OR ``**fields`` kwargs (the canonical surface).
         native_modify = cls.modify  # type: ignore[attr-defined]
         cls._native_modify = native_modify  # type: ignore[attr-defined]
+        regwidth = metadata.get("regwidth")
+        word_mask = (1 << regwidth) - 1 if regwidth is not None else None
 
         def modify(self: Any, *args: Any, **kwargs: Any) -> None:
             if kwargs and not args:
                 write_fields_shim(self, **kwargs)
                 return
-            if args and not kwargs:
-                native_modify(self, *args)
+            if len(args) == 2 and not kwargs:
+                mask = word_mask if word_mask is not None else (1 << (self.width * 8)) - 1
+                native_modify(self, operator.index(args[0]) & mask, operator.index(args[1]) & mask)
                 return
             raise TypeError(
                 "modify() takes either (value, mask) positional args or **fields kwargs, "

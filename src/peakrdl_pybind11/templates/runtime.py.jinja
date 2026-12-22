@@ -547,7 +547,7 @@ _REGISTER_FIELD_WRITABLE: dict[type, dict[str, bool]] = {
 {% for reg in nodes.reg_types %}
     {{ reg | pybind_name }}_t: {
         {% for field in reg.fields() %}
-        "{{ field.inst_name | safe_id }}": {{ 'True' if field.is_hw_writable or field.is_sw_writable else 'False' }},
+        "{{ field.inst_name | safe_id }}": {{ 'True' if field.is_sw_writable else 'False' }},
         {% endfor %}
     },
 {% endfor %}
@@ -630,6 +630,9 @@ _INSTANCE_INFO = _InstanceTable(
 _REGISTER_TYPE_INFO: dict[type, dict] = {
 {% for reg in nodes.reg_types %}
     {{ reg | pybind_name }}_t: {
+        {% set readable, writable, normal, write_only, unneutral, on_read = reg | software_access %}
+        "software_readable": {{ 'True' if readable else 'False' }},
+        "software_writable": {{ 'True' if writable else 'False' }},
         "regwidth": {{ reg.get_property('regwidth') }},
         "desc": {{ reg.get_property('desc') | python_string }},
     },
@@ -651,6 +654,8 @@ _FIELD_META: dict[type, dict] = {
         "rdl_name": {{ field.inst_name | python_string }},
         "lsb": {{ field.low }},
         "field_width": {{ field.width }},
+        "software_readable": {{ 'True' if field.is_sw_readable else 'False' }},
+        "software_writable": {{ 'True' if field.is_sw_writable else 'False' }},
         {% set _onread = field.get_property('onread') %}
         {% set _onwrite = field.get_property('onwrite') %}
         "on_read": {% if _onread is not none %}"{{ _onread.name }}"{% else %}None{% endif %},

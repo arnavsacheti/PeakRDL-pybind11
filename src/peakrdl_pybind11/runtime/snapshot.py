@@ -618,10 +618,20 @@ def _walk_readable(soc: Any) -> Iterable[Any]:
 
     def _filtered() -> Iterator[Any]:
         for node in cast(Iterable[Any], walk()):
+            if not _software_readable(node):
+                continue
             if callable(getattr(node, "peek", None)) or callable(getattr(node, "read", None)):
                 yield node
 
     return _filtered()
+
+
+def _software_readable(node: Any) -> bool:
+    """False for generated sw-unreadable nodes, which ``peek`` refuses.
+
+    Matches the data backend's snapshot, which captures readable registers only.
+    """
+    return bool(getattr(type(node), "__peakrdl_meta__", {}).get("software_readable", True))
 
 
 def _matches_where(path: str, where: str | Callable[[str], bool] | None) -> bool:
@@ -756,7 +766,7 @@ def _capture_array_entries(
         entry = arr[idx[0]] if len(idx) == 1 else arr[idx]
         if entry_ids is not None:
             entry_ids.add(id(entry))
-        if not _matches_where(synthesized, where):
+        if not _matches_where(synthesized, where) or not _software_readable(entry):
             continue
         try:
             value = _peek_or_read(entry, allow_destructive=allow_destructive)

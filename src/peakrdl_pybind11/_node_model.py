@@ -136,6 +136,11 @@ _RESERVED_WORDS: frozenset[str] = frozenset(
         # member would be a redeclaration rather than a harmless shadow.
         "rmw_side_effect_mask",
         "rmw_neutral_ones",
+        "software_access",
+        "_check_modify",
+        "RegisterAccess",
+        "RegisterAccessError",
+        "RegisterSideEffectError",
     }
 )
 

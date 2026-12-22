@@ -24,6 +24,22 @@ static uint64_t memory_word(const MemoryBase& mem, py::handle value) {
 }
 {% endmacro %}
 
+{% macro register_policy_errors() %}
+    py::register_local_exception_translator([](std::exception_ptr exception) {
+        try {
+            if (exception) std::rethrow_exception(exception);
+        } catch (const RegisterAccessError& error) {
+            auto type = py::module_::import("peakrdl_pybind11.runtime.errors").attr("AccessError");
+            auto value = type(error.node_path, error.access_mode, error.what());
+            PyErr_SetObject(type.ptr(), value.ptr());
+        } catch (const RegisterSideEffectError& error) {
+            auto type = py::module_::import("peakrdl_pybind11.runtime.errors").attr("SideEffectError");
+            auto value = type(error.node_path, error.what());
+            PyErr_SetObject(type.ptr(), value.ptr());
+        }
+    });
+{% endmacro %}
+
 {% macro base_bindings() %}
     // NodeBase
     py::class_<NodeBase>(m, "NodeBase")
