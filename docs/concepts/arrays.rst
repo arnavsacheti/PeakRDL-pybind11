@@ -55,6 +55,23 @@ tuple, mirroring ``numpy.ndarray.shape``.
    soc.regblock.my_reg[2][5]              # also supported
    soc.regblock.my_reg.shape              # (4, 16)
 
+Nested arrays
+-------------
+
+Native modules wrap arrays below regfiles and addrmaps in the same
+``ArrayView`` surface as arrays at the SoC root, including arrays inside
+arrayed blocks:
+
+.. code-block:: python
+
+   soc.blk.regs[2].write(7)
+   soc.blk.regs[1:3].read()
+   soc.blocks[1].regs[0, 2].write(9)
+   soc["blocks[1].regs[0][2]"].read()
+
+Each parent instance owns a distinct view with its own addresses. Nested
+regfile arrays and multiple levels of arrayed parents are supported too.
+
 View metadata
 -------------
 

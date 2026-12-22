@@ -89,14 +89,13 @@ def _initialize_soc(soc):
 
 {% if nodes.arrays %}
 # ---------------------------------------------------------------------------
-# Per-SoC array metadata (Phases 1+2 of Tier 3 RDL array support; issue #138).
+# Per-SoC array metadata, including arrays below plain and arrayed parents.
 #
 # ``_ARRAY_PATHS`` lists every arrayed node's RDL path (with the
 # leading SoC-root segment stripped, mirroring ``Signal`` paths in
 # ``runtime/signals.py``). ``_wrap_arrays`` walks the path on a freshly
 # created SoC, collects the entry references via the C++ binding,
-# builds an :class:`ArrayView` from them, and stores the views on the
-# SoC instance itself.
+# builds an :class:`ArrayView` from them, and stores each view on its parent.
 #
 # A class-level property (installed once at module import) routes
 # ``parent.<array>`` lookups to those views, falling back to the
@@ -106,10 +105,9 @@ def _initialize_soc(soc):
 # our own data descriptor is the way to let user-facing attribute
 # access return the ``ArrayView`` instead of the raw C++ array.
 #
-# Phase 2 (#138) extends the path list to cover regfile arrays
-# alongside the Phase 1 register arrays. Addrmap arrays + multi-dim +
-# field arrays still raise ``NotSupportedError`` from the exporter.
+# Register, regfile, addrmap and memory arrays share this wrapping path.
 # ---------------------------------------------------------------------------
+from itertools import product as _peakrdl_array_indices
 from peakrdl_pybind11.runtime import arrays as _peakrdl_arrays
 
 # Phase 5 (#138) extends the per-array tuple with strides and the
@@ -136,7 +134,7 @@ _REG_ARRAY_PATHS: list[tuple[str, tuple[int, ...]]] = [
 {% endfor %}
 ]
 
-# Instance attribute holding ``{attr_name: ArrayView}`` for one SoC. The
+# Instance attribute holding ``{attr_name: ArrayView}`` on each parent. The
 # views live and die with their SoC: nothing module-level refers to them,
 # and every reference between a SoC, its views and their entries is one the
 # garbage collector can see (see :func:`_flatten_cxx_array`).
@@ -147,6 +145,22 @@ _ARRAY_VIEWS_ATTR = "_peakrdl_array_views"
 # attribute, so :func:`_wrap_arrays` can still reach the C++ array
 # through the original ``def_readonly`` getter.
 _NATIVE_ARRAY_DESCRIPTORS: dict[tuple[type, str], object] = {}
+
+# Resolve parent classes at generation time: arrayed parents use their
+# element class, and structurally shared containers use the actual binding.
+_ARRAY_PARENT_CLASSES: dict[str, tuple[type, str]] = {
+{% for array in nodes.arrays %}
+{% set parent_cls = array.node.parent | node_class %}
+{% if array.node.parent.get_path() == nodes.instance_root_path %}
+    "{{ array.node.get_path() }}": ({{ soc_name }}_t, "{{ array.node.inst_name | safe_id }}"),
+{% elif array.node.parent.is_array %}
+{% set parent_type = nodes.node_types | selectattr("cls", "equalto", parent_cls) | first %}
+    "{{ array.node.get_path() }}": ({{ parent_type.entry }}, "{{ array.node.inst_name | safe_id }}"),
+{% else %}
+    "{{ array.node.get_path() }}": ({{ parent_cls }}, "{{ array.node.inst_name | safe_id }}"),
+{% endif %}
+{% endfor %}
+}
 
 
 def _strip_soc_root(path: str) -> str:
@@ -213,35 +227,15 @@ def _install_array_properties() -> None:
     descriptor from already-wrapped attributes rather than chaining a
     new layer.
 
-    Phases 1+2 cover arrays whose parent is the SoC class (register or
-    regfile arrays at the SoC root). A future phase will handle nested
-    parents — e.g. ``soc.peripherals.dma.channel[]`` where
-    ``peripherals`` and ``dma`` are themselves nested regfiles. Those
-    paths raise :class:`NotImplementedError` here so users see a
-    pointed message rather than silent breakage.
+    Properties belong to the array's immediate parent class, including
+    element classes of arrayed regfiles and addrmaps.
     """
-    soc_cls = {{ soc_name }}_t
     for entry in _ARRAY_PATHS:
         # Phases 1-4 stored 2-tuples; Phase 5 (#138) stores 4-tuples
         # ``(path, shape, strides, entry_type_name)``. Unpack defensively
         # so a freshly-regenerated runtime works against an older
         # ``arrays.py`` and vice versa during transitions.
-        path_with_root = entry[0]
-        rel_path = _strip_soc_root(path_with_root)
-        parent_path, _, attr = rel_path.rpartition(".")
-        if parent_path:
-            # Future phase: arrays nested inside a regfile/addrmap.
-            # The generated runtime intentionally raises rather than
-            # silently doing the wrong thing.
-            raise NotImplementedError(
-                f"Array wrapping for nested-parent path {path_with_root!r} "
-                "is not yet supported. Phase 2 lands SoC-root register and "
-                "regfile arrays; arrays one level deep inside a regfile "
-                "are tracked at "
-                "https://github.com/arnavsacheti/PeakRDL-pybind11/issues/138."
-            )
-        parent_cls = soc_cls
-
+        parent_cls, attr = _ARRAY_PARENT_CLASSES[entry[0]]
         native_descriptor = vars(parent_cls).get(attr)
         if native_descriptor is None:
             continue
@@ -291,21 +285,44 @@ def _flatten_cxx_array(cxx_array, dims: tuple[int, ...], owner) -> list:
     return flat
 
 
+def _array_parents(parent, path, prefix, soc, cache):
+    """Yield concrete parents and paths, expanding every arrayed ancestor."""
+    if not path:
+        yield parent, prefix
+        return
+    segment, _, remaining = path.partition(".")
+    attr = segment.replace("[]", "")
+    child_path = f"{prefix}.{attr}"
+    if segment.endswith("[]"):
+        # Ancestor arrays precede their descendants in _ARRAY_PATHS, so
+        # their views and GC-visible entry ownership are already installed.
+        array = getattr(parent, parent._peakrdl_child(attr).name)
+        for index in _peakrdl_array_indices(*(range(dim) for dim in array.shape)):
+            child = array[index]
+            indexed_path = child_path + "".join(f"[{i}]" for i in index)
+            yield from _array_parents(child, remaining, indexed_path, soc, cache)
+    else:
+        child = cache.get(child_path)
+        if child is None:
+            # Unlike def_readonly, this getter adds no hidden keep-alive.
+            # Both ownership links are visible to Python's collector.
+            child = parent._peakrdl_child(attr)
+            child._peakrdl_owner = soc
+            cache[child_path] = child
+        yield from _array_parents(child, remaining, child_path, soc, cache)
+
+
 def _wrap_arrays(soc) -> None:
-    """Build an :class:`ArrayView` for each arrayed child of ``soc``.
+    """Install each array view on every concrete instance of its parent.
 
-    The views are stored on ``soc`` (:data:`_ARRAY_VIEWS_ATTR`) so the
-    class-level data descriptor returns them on attribute access. The
-    raw C++ binding remains reachable through the original pybind11
-    descriptor — only the user-facing attribute switches.
-
-    Phases 1+2: arrays at the SoC root only; nested-parent paths are
-    skipped here because ``_install_array_properties`` already raised
-    on them at module-import time. Phase 3 (#138) adds multi-dim
-    arrays — the flattened element list keeps ``ArrayView``'s
-    row-major indexing happy.
+    Retain non-arrayed parent handles on the SoC so subsequent native
+    attribute lookups reach the same Python caches. Arrayed parents are
+    already retained by their enclosing view's flattened element list.
     """
-    cache: dict[str, object] = {}
+    parents: dict[str, object] = {}
+    soc_name_prefix = getattr(type(soc), "__name__", "soc")
+    if soc_name_prefix.endswith("_t"):
+        soc_name_prefix = soc_name_prefix[:-2]
     for entry in _ARRAY_PATHS:
         # Phase 5 (#138) extends ``_ARRAY_PATHS`` from a 2-tuple to a
         # 4-tuple ``(path, shape, strides, entry_type_name)``. Unpack
@@ -316,44 +333,24 @@ def _wrap_arrays(soc) -> None:
         entry_type_name = entry[3] if len(entry) > 3 else ""
 
         rel_path = _strip_soc_root(path_with_root)
-        parent_path, _, attr = rel_path.rpartition(".")
-        parent = soc
-        if parent_path:
-            for segment in parent_path.split("."):
-                parent = getattr(parent, segment)
-        # Reach through the captured pybind11 descriptor to get the
-        # raw C++ array — bypassing our view-routing property, which
-        # would otherwise return the (not yet built) view.
-        native_desc = _NATIVE_ARRAY_DESCRIPTORS.get((type(parent), attr))
-        if native_desc is None:
-            continue
-        cxx_array = native_desc.__get__(parent, type(parent))
-        # Each entry holds ``soc`` so it stays valid for as long as it is
-        # referenced. For multi-dim arrays the helper walks the nested
-        # ``ArrayBase`` chain and flattens to row-major; the ``ArrayView``
-        # ``shape`` is then the full multi-dim tuple from ``_ARRAY_PATHS``.
-        elements = _flatten_cxx_array(cxx_array, shape, soc)
-        # SoC-rooted dotted path for :class:`ArrayInfo`. ``rel_path``
-        # is the array's path under the SoC (e.g. ``"lut"`` or
-        # ``"peripherals.dma.channel"``); join it with the soc instance
-        # name for a usable ``info.path``. We fall back to the bare
-        # relative path when the user hasn't named the SoC node.
-        soc_name_prefix = getattr(type(soc), "__name__", "soc")
-        if soc_name_prefix.endswith("_t"):
-            soc_name_prefix = soc_name_prefix[:-2]
-        view_path = f"{soc_name_prefix}.{rel_path}" if soc_name_prefix else rel_path
-        view = _peakrdl_arrays.wrap_array(
-            type(parent),
-            attr,
-            elements,
-            shape,
-            path=view_path,
-            strides=strides,
-            entry_type_name=entry_type_name,
-        )
-        cache[attr] = view
-    if cache:
-        soc.__dict__[_ARRAY_VIEWS_ATTR] = cache
+        parent_path, _, rdl_attr = rel_path.rpartition(".")
+        _, attr = _ARRAY_PARENT_CLASSES[path_with_root]
+        for parent, concrete_path in _array_parents(soc, parent_path, soc_name_prefix, soc, parents):
+            native_desc = _NATIVE_ARRAY_DESCRIPTORS[(type(parent), attr)]
+            cxx_array = native_desc.__get__(parent, type(parent))
+            elements = _flatten_cxx_array(cxx_array, shape, soc)
+            view = _peakrdl_arrays.wrap_array(
+                type(parent),
+                attr,
+                elements,
+                shape,
+                path=f"{concrete_path}.{rdl_attr}",
+                strides=strides,
+                entry_type_name=entry_type_name,
+            )
+            parent.__dict__.setdefault(_ARRAY_VIEWS_ATTR, {})[attr] = view
+    if parents:
+        soc.__dict__["_peakrdl_array_parents"] = parents
 {% endif %}
 
 
@@ -466,6 +463,13 @@ from peakrdl_pybind11.runtime.routing import resolve_path as _peakrdl_resolve_pa
 
 for _container_cls in ({{ soc_name }}_t,{% for type in nodes.node_types if type.kind in ("regfile", "addrmap") %} {{ type.cls }},{% endfor %}):
     _container_cls.__getitem__ = _peakrdl_resolve_path
+
+# Generated names need not contain "regfile" or "addrmap". Discovery,
+# schema and widgets must classify containers independently of their names.
+{{ soc_name }}_t._node_kind = "addrmap"
+{% for type in nodes.node_types if type.kind in ("regfile", "addrmap") %}
+{{ type.cls }}._node_kind = "{{ type.kind }}"
+{% endfor %}
 
 
 # Generated flag/enum types from SystemRDL fields

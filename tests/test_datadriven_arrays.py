@@ -34,8 +34,8 @@ from peakrdl_pybind11.runtime.side_effects import no_side_effects
 from peakrdl_pybind11.runtime.values import FieldValue
 from tests._generated_build import build_generated_module
 
-# Instances both backends can build: arrays at the root only (the native
-# runtime does not wrap arrays nested in arrayed blocks).
+# Shared fixtures for bulk-I/O parity; nested-array parity lives in
+# test_native_nested_arrays.py.
 SHARED = """
     reg lut_t {
         field { sw=rw; hw=r; } en[0:0] = 0;
@@ -60,8 +60,8 @@ SHARED = """
     external m_t banks[2] @ 0x1000 += 0x10;
 """
 
-# Data-backend only: nested arrays, policies, registers wider than 64 bits,
-# API-colliding member names, registers inside memories, a million elements.
+# Additional data-backend coverage: nested arrays, policies, registers wider
+# than 64 bits, API-colliding members, memory registers, a million elements.
 EXTRA = """
     regfile { word_t regs[2][3] @ 0x0 += 4; } blk[4] @ 0x2000 += 0x20;
     reg { field { sw=w; hw=r; } cmd[31:0] = 0; } wo[4] @ 0x3000;

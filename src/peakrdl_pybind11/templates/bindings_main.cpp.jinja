@@ -7,7 +7,7 @@
 
 {# Container/memory/array bindings — the same partial as the
    single-file path, so both stay in lockstep. #}
-{% from "_node_bindings.jinja" import memory_word_helper, base_bindings, node_type_bindings %}
+{% from "_node_bindings.jinja" import memory_word_helper, base_bindings, node_type_bindings, child_bindings %}
 #include <pybind11/pybind11.h>
 #include <pybind11/functional.h>
 #include <pybind11/stl.h>
@@ -235,9 +235,7 @@ PYBIND11_MODULE(_{{ soc_name }}_native, m) {
         }, py::keep_alive<1, 2>(), py::arg("master"), "Attach a generated, native or Python master")
         .def("transaction", &{{ soc_name }}_t::transaction,
              "Open a cross-register write-batching transaction")
-        {% for child in nodes.top_children %}
-        .def_readonly("{{ child.name }}", &{{ soc_name }}_t::{{ child.name }})
-        {% endfor %}
+{{ child_bindings(soc_name ~ "_t", nodes.top_children) }}
         ;
     // END INSTANCE BINDINGS
 }

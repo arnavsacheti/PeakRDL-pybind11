@@ -191,21 +191,19 @@ Arrays
        emitted by ``templates/runtime.py.jinja``. The build-free data
        backend serves the same surface from ``datadriven.NodeArray`` views
        (O(1) NumPy-style slicing, batched ``read``/``write``/``modify``,
-       field projection, ``walk(kind="array")``), including arrays nested in
-       arrayed blocks; see :doc:`concepts/backends` §"Array views".
+       field projection, ``walk(kind="array")``). Both backends support arrays
+       nested in arrayed blocks; see :doc:`concepts/backends` §"Array views".
    * - Regfile array (``regfile rf[N]``)
      - ``soc.dma.channel[3]``, iteration, slice
      - implemented
-     - Phase 2 of the Tier 3 plan (issue #138). 1-D regfile arrays at the SoC root or
-       under non-arrayed regfiles. Per-entry member access works
-       (``soc.channel[3].config.enable.write(1)``). Multi-dim and arrays
-       nested inside another array remain planned. Codegen seam: the
-       per-array typedef partial in
-       ``templates/descriptors/regfile_arrays.hpp.jinja`` (included after
-       ``regfiles.hpp.jinja`` so the entry type is complete before
-       ``std::vector<<rf>_t>`` instantiates); unified ``nodes["arrays"]``
-       list in ``exporter.py`` with a ``kind`` discriminator; runtime
-       wrapping shares ``_ARRAY_PATHS`` with register arrays.
+     - Regfile arrays at the SoC root, under non-arrayed regfiles, or inside
+       arrayed blocks use the same ``ArrayView`` surface. Multi-dimensional
+       arrays and multiple levels of arrayed parents are supported
+       (``soc.blk[1].channel[2].config.enable.write(1)``). Codegen seam:
+       shared container and per-axis array classes in
+       ``templates/descriptors/node_types.hpp.jinja`` and bindings in
+       ``templates/_node_bindings.jinja``; unified ``nodes["arrays"]``
+       metadata and ``_ARRAY_PATHS`` wrapping are shared with register arrays.
    * - Multi-dim array (``reg r[A][B]``)
      - ``soc.regblock.my_reg[2, 5]``, ``.shape``
      - implemented
