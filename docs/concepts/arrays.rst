@@ -72,6 +72,26 @@ arrayed blocks:
 Each parent instance owns a distinct view with its own addresses. Nested
 regfile arrays and multiple levels of arrayed parents are supported too.
 
+View metadata
+-------------
+
+``view.info.shape``, ``view.info.strides`` and ``view.info.address`` describe
+the selected view, not the parent array. Strides are in bytes; slicing
+multiplies each surviving axis's stride by its step, and integer indexing
+removes that axis. ``view.stride`` is the last surviving axis's stride.
+For 32-bit entries, ``soc.lut[::2].info.strides == (8,)`` and, for a
+``matrix[2][3]``, ``soc.matrix[:, 1].info.strides == (12,)``.
+
+A length-one slice retains its selected stride. An empty slice also retains
+its stride and the address calculated from its normalized slice start,
+even when that address lies just outside the declared array. Neither case
+needs bus access or a second element to infer the stride.
+
+Attribute projection accepts declared members only: ``soc.lut.mode`` projects
+field ``mode``, while ``soc.lut.nonexistent`` immediately raises
+``AttributeError`` (and ``hasattr`` returns ``False``), including on empty
+slices.
+
 Bulk reads and writes
 ---------------------
 
@@ -79,9 +99,16 @@ Indexing a register array with a slice returns an ``ArrayView``. An
 ``ArrayView``:
 
 - Coalesces reads into bursts when the master supports it.
-- Returns ``ndarray[uint{regwidth}]`` for a single field or single register
-  array.
-- Returns a structured ndarray when multiple fields are projected.
+- Returns ``ndarray[uint64]`` for native register arrays; projected one-bit
+  fields return ``bool`` arrays.
+- ``structured_read()`` returns one column per declared register field, with
+  ``bool`` for one-bit fields and ``uint64`` for wider fields. Empty slices
+  retain the structured dtype and their full shape.
+
+Register-array assignment and scalar ``Register.write`` mask integer words
+to the register width before sending them to the master, including negative
+and over-wide Python integers. ``raw=True`` on a scalar write skips typed
+dispatch, not width masking. Field writes instead reject out-of-range values.
 
 NumPy is a hard runtime dependency — bulk array reads, memory bursts, and
 the buffer protocol are first-class.
