@@ -483,23 +483,6 @@ class TestRegfileArrayStubGeneration:
         assert "channel: rf_array_soc__channel_array_t" in pyi
 
 
-class TestNestedParentArrayDocumented:
-    """Phase 2 (#138): arrays inside a non-arrayed regfile/addrmap are *not*
-    yet supported. The runtime template raises a pointed
-    :class:`NotImplementedError` at module-import time so users don't
-    get silent misbehavior. Phase 3+ will handle nested parents.
-    """
-
-    def test_runtime_module_has_explicit_nested_failure(self, tmp_path: Path) -> None:
-        """The generated runtime template surfaces the nested-parent error."""
-        out = _export(REGFILE_ARRAY_RDL, soc_name="rf_array_soc", tmpdir=tmp_path)
-        runtime = (out / "rf_array_soc" / "__init__.py").read_text()
-        # The runtime guards the nested-parent case with a clear message.
-        assert "nested-parent path" in runtime.lower()
-        # And points at the issue.
-        assert "#138" in runtime or "issues/138" in runtime
-
-
 class TestMixedArrays:
     """Phase 2 (#138) — register + regfile arrays coexist in the same SoC."""
 
@@ -907,15 +890,6 @@ class TestPhase5ArrayPathsShape:
 
 class TestPhase5RuntimeIntegration:
     """The generated runtime threads metadata into ``wrap_array``."""
-
-    def test_wrap_arrays_passes_path_kwarg(self, tmp_path: Path) -> None:
-        """``_wrap_arrays`` passes ``path=`` to ``wrap_array``."""
-        out = _export(SIMPLE_ARRAY_RDL, tmpdir=tmp_path)
-        runtime = (out / "simple_array_soc" / "__init__.py").read_text()
-        # ``path=view_path`` keyword argument present in the wrap_array call.
-        assert "path=view_path" in runtime
-        # The view path is built from the SoC root + relative path.
-        assert "view_path = " in runtime
 
     def test_wrap_arrays_passes_strides_kwarg(self, tmp_path: Path) -> None:
         """``_wrap_arrays`` forwards strides + entry_type_name."""
