@@ -179,9 +179,10 @@ raise ``ValueError``.
 
 Compared with the native ``ArrayView``, register reads use the register's own
 width (``uint8`` to ``uint64``, ``object`` above 64 bits) instead of always
-``uint64``; ``info.path`` and ``info.strides`` describe the view itself
-(``top.blk[2:6]``, negative strides for reversed slices) and
-``info.entry_type_name`` is empty; arrays nested inside arrayed blocks work.
+``uint64``; ``info.path`` includes the view's selection (``top.blk[2:6]``)
+and ``info.entry_type_name`` is empty; arrays nested inside arrayed blocks
+work. Both backends report the selected byte strides (negative for reversed
+slices) and the address at the normalized slice start, even for empty views.
 
 Typed access
 ------------
