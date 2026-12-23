@@ -178,7 +178,11 @@ def _check_modify(elements: Sequence[Any], args: tuple[Any, ...], fields: dict[s
                     raise AccessError(f"{_field_node_path(element)}.{name}", "r")
                 lsb, width = spec
                 mask |= ((1 << width) - 1) << lsb
-        element._check_modify(mask)
+        # Modules generated before 0.12.0 have no native RMW precheck; their
+        # element.modify() keeps its own (older) validation.
+        check = getattr(element, "_check_modify", None)
+        if check is not None:
+            check(mask)
 
 
 def _make_access_op(element: Any, value: int = 0) -> Any:
