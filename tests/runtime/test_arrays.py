@@ -8,7 +8,7 @@ called out in ``docs/IDEAL_API_SKETCH.md`` §7.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pytest
@@ -404,6 +404,28 @@ class TestModify:
         assert len(seen) == 8, "expected one RMW per element (N RMWs)"
         for el in arr:
             assert el.config.enable.read() is True
+
+    def test_modify_on_registers_generated_before_native_precheck(self) -> None:
+        """Modules exported by 0.11.x carry ``regwidth`` metadata but no ``_check_modify``."""
+
+        class _PreNativeCheckRegister(_MockRegister):
+            __peakrdl_meta__: ClassVar[dict[str, Any]] = {
+                "regwidth": 32,
+                "fields": {"enable": (0, 1), "mode": (1, 4)},
+                "writable": {"enable": True, "mode": True},
+            }
+
+            def modify(self, **fields: int) -> None:
+                for name, value in fields.items():
+                    lsb, width = self.__peakrdl_meta__["fields"][name]
+                    mask = ((1 << width) - 1) << lsb
+                    self._value = (self._value & ~mask) | ((int(value) << lsb) & mask)
+
+        arr = ArrayView([_PreNativeCheckRegister(address=i * 4) for i in range(4)], (4,))
+        arr[1:3].modify(mode=3)
+        assert [el.read() for el in arr] == [0, 6, 6, 0]
+        with pytest.raises(AttributeError, match="nope"):
+            arr.modify(nope=1)
 
 
 # ---------------------------------------------------------------------------
